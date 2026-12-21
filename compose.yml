@@ -1,0 +1,71 @@
+# Pauliste : l'app web et deux lecteurs Mopidy (deux « platines », pour les fondus enchaînés).
+#
+#   cp deploy/pauliste.env.example pauliste.env   # puis le remplir
+#   cp deploy/mopidy.env.example mopidy.env       # facultatif : Spotify, Subsonic
+#   docker compose up -d --build
+#
+# L'app écoute sur http://127.0.0.1:8000. Les invités y accèdent par un reverse proxy en HTTPS
+# (Caddy, Traefik, nginx…) qui envoie PUBLIC_URL vers ce port : voir le README.
+name: pauliste
+services:
+  mopidy:
+    build: deploy/mopidy
+    image: pauliste-mopidy
+    restart: unless-stopped
+    env_file:
+      - path: mopidy.env
+        required: false              # facultatif : Spotify, Subsonic
+    environment:
+      AUDIO_OUTPUT: browser          # le son part vers l'app, qui l'envoie au laptop de /screen
+    volumes:
+      - mopidy_data:/var/lib/mopidy
+    networks:
+      - player                       # pas de port publié : Mopidy n'est jamais exposé
+
+  # Deuxième platine : même image, ne sert qu'à jouer. Sans elle, les titres s'enchaînent sans fondu
+  # (retirer ce service et les deux variables *_B plus bas).
+  mopidy-b:
+    build: deploy/mopidy
+    image: pauliste-mopidy
+    restart: unless-stopped
+    env_file:
+      - path: mopidy.env
+        required: false              # facultatif : Spotify, Subsonic
+    environment:
+      AUDIO_OUTPUT: browser
+      SPOTIFY_ENABLED: "false"       # la recherche Spotify passe par la première platine
+    volumes:
+      - mopidy_b_data:/var/lib/mopidy
+    networks:
+      - player
+
+  pauliste:
+    build:
+      context: .
+      dockerfile: deploy/pauliste.Dockerfile
+    image: pauliste-app
+    restart: unless-stopped
+    env_file: pauliste.env
+    environment:
+      MOPIDY_URL: http://mopidy:6680
+      AUDIO_SOURCE: mopidy:5556
+      SPECTRUM_SOURCE: mopidy:5555
+      MOPIDY_URL_B: http://mopidy-b:6680
+      AUDIO_SOURCE_B: mopidy-b:5556
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - pauliste_data:/data
+    depends_on:
+      - mopidy
+      - mopidy-b
+    networks:
+      - player
+
+volumes:
+  mopidy_data:
+  mopidy_b_data:
+  pauliste_data:
+
+networks:
+  player:                            # Mopidy a besoin d'Internet (YouTube, Subsonic)

@@ -1,0 +1,33 @@
+[core]
+data_dir = ${MOPIDY_DIR}/data
+cache_dir = ${MOPIDY_DIR}/cache
+
+[http]
+enabled = true
+hostname = 0.0.0.0
+port = 6680
+
+[audio]
+mixer = software
+mixer_volume = 60
+# Built by entrypoint.sh from AUDIO_OUTPUT
+output = ${AUDIO_PIPELINE}
+
+# Search and playlists only: Spotify refuses its sound to Mopidy, the app plays these tracks from YouTube.
+[spotify]
+enabled = ${SPOTIFY_ENABLED}
+client_id = ${SPOTIFY_CLIENT_ID}
+client_secret = ${SPOTIFY_CLIENT_SECRET}
+
+[youtube]
+enabled = true
+musicapi_enabled = true
+playlist_max_videos = 200
+
+[subidy]
+enabled = ${SUBSONIC_ENABLED}
+url = ${SUBSONIC_URL}
+username = ${SUBSONIC_USER}
+password = ${SUBSONIC_PASSWORD}
+legacy_auth = false
+api_version = 1.15.0

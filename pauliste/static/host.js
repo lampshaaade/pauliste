@@ -1,0 +1,249 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+let state = null;
+const SRC = { spotify: "Spotify", youtube: "YouTube", subidy: "Subsonic", subsonic: "Subsonic" };
+let volumeTimer = null;
+let fadeTimer = null;
+// The track the laptop plays now: it plays a few seconds after the server.
+let heard;
+let heardTimer = null;
+let heardNext;
+
+const ICON = (name) => `<svg class="ico"><use href="#i-${name}"/></svg>`;
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function banner(text, ok) {
+  const b = $("banner");
+  b.textContent = text;
+  b.className = "banner " + (ok ? "ok" : "err");
+  clearTimeout(banner.t);
+  banner.t = setTimeout(() => b.classList.add("hidden"), 5000);
+}
+
+async function api(path, body) {
+  const opts = body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  };
+  const r = await fetch(path, { credentials: "same-origin", ...opts });
+  let data = {};
+  try { data = await r.json(); } catch (_) { /* empty */ }
+  if (r.status === 401) showLogin();
+  return { status: r.status, data };
+}
+
+function showLogin() {
+  $("login").classList.remove("hidden");
+  $("panel").classList.add("hidden");
+}
+
+function minutes(s) { return s == null ? "max" : `${Math.max(1, Math.ceil(s / 60))} min`; }
+
+function renderNow() {
+  const t = heard;
+  $("now").innerHTML = t
+    ? `<div class="cover" style="${t.image ? `background-image:url('${esc(t.image)}')` : ""}"></div>
+       <div class="meta"><div class="title">${esc(t.title)}</div><div class="artist">${esc(t.artist)}</div>
+       <div class="who">${t.guest_name ? "Ajouté par " + esc(t.guest_name) : "Playlist de secours"} · ${esc(SRC[t.source] || t.source)}</div></div>`
+    : `<div class="cover"></div><div class="empty">Rien ne joue</div>`;
+}
+
+function render(s) {
+  state = s;
+  $("login").classList.add("hidden");
+  $("panel").classList.remove("hidden");
+  $("mopidy").className = "dot" + (s.mopidy_ok ? "" : " off");
+  $("mopidy").title = s.mopidy_ok ? "Mopidy OK" : "Mopidy injoignable";
+  $("mopidy-label").textContent = s.mopidy_ok ? "Lecteur" : "Lecteur injoignable";
+
+  const t = s.now_playing;
+  if (heard === undefined) heard = t;
+  if ((t && t.id) !== (heard && heard.id) && (t && t.id) !== (heardNext && heardNext.id)) {
+    heardNext = t;
+    clearTimeout(heardTimer);
+    const delay = s.player && s.player.connected ? s.player.delay_s : 0;
+    heardTimer = setTimeout(() => { heard = heardNext; heardNext = undefined; renderNow(); }, delay * 1000);
+  } else if ((t && t.id) === (heard && heard.id)) {
+    heard = t; // the same track again (a skip refused): nothing to wait for
+    clearTimeout(heardTimer);
+    heardNext = undefined;
+  }
+  renderNow();
+
+  const p = s.player; // null: Mopidy plays on its own sound card
+  $("laptop-off").classList.toggle("hidden", !p || p.connected);
+  $("laptop-on").classList.toggle("hidden", !p || !p.connected);
+  if (p && p.connected) {
+    const buffer = p.buffer_s.toLocaleString("fr", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    $("laptop-on").innerHTML = `${ICON("speaker")}<span>Laptop connecté · tampon ${buffer} s · ${p.underruns} coupure${p.underruns > 1 ? "s" : ""}</span>`;
+  }
+
+  if (s.volume != null && document.activeElement !== $("volume")) {
+    $("volume").value = s.volume;
+    $("vol-val").textContent = s.volume;
+  }
+  $("fade-row").classList.toggle("hidden", !s.decks);
+  if (document.activeElement !== $("fade")) {
+    $("fade").value = s.settings.fade_s;
+    $("fade-val").textContent = s.settings.fade_s;
+  }
+
+  $("queue").innerHTML = s.queue.map((q) => `<tr>
+      <td><span class="item"><span class="t">${esc(q.title)}</span><span class="a">${esc(q.artist)} · ${esc(q.guest_name || "")}</span></span></td>
+      <td class="end"><button class="secondary icon" data-remove="${esc(q.id)}" title="Retirer et rembourser" aria-label="Retirer ${esc(q.title)} et rembourser">${ICON("x")}</button></td>
+    </tr>`).join("");
+  $("queue-empty").classList.toggle("hidden", s.queue.length > 0);
+
+  $("guests").innerHTML = s.guests.map((g) => `<tr>
+      <td><span class="item"><span class="t">${esc(g.name)}${g.banned ? `<span class="tag">Bloqué</span>` : ""}</span>
+        <span class="a">Prochain jeton : ${minutes(g.seconds_to_next)}</span></span></td>
+      <td><span class="balance"><span class="token sm"></span>${g.balance}</span></td>
+      <td class="end">
+        <span class="seg"><button data-grant="${esc(g.id)}" data-n="-1" aria-label="Retirer un jeton à ${esc(g.name)}">−1</button><button data-grant="${esc(g.id)}" data-n="1" aria-label="Donner un jeton à ${esc(g.name)}">+1</button></span>
+        <button class="link" data-ban="${esc(g.id)}" data-banned="${!g.banned}">${g.banned ? "Débloquer" : "Bloquer"}</button>
+      </td></tr>`).join("") || `<tr><td class="muted small">Personne pour l'instant</td></tr>`;
+
+  if (!$("settings").contains(document.activeElement)) {
+    $("s-initial").value = s.settings.initial;
+    $("s-refill").value = s.settings.refill_minutes;
+    $("s-cap").value = s.settings.cap;
+  }
+
+  const fb = s.fallback || [];
+  $("fallback").innerHTML = fb.map((f) => `<tr>
+      <td class="cov"><div class="cover sm" style="${f.image ? `background-image:url('${esc(f.image)}')` : ""}"></div></td>
+      <td><span class="item"><span class="t">${esc(f.name)}</span><span class="a">${esc(SRC[f.uri.split(":")[0]] || f.uri.split(":")[0])} · ${f.count} titres</span></span></td>
+      <td class="end"><button class="secondary icon" data-fallback-remove="${esc(f.uri)}" title="Retirer" aria-label="Retirer ${esc(f.name)}">${ICON("x")}</button></td>
+    </tr>`).join("");
+  $("fallback-empty").classList.toggle("hidden", fb.length > 0);
+
+  $("alerts").innerHTML = s.alerts.slice().reverse().map((a) => `<li>${esc(a)}</li>`).join("");
+  $("alerts-empty").classList.toggle("hidden", s.alerts.length > 0);
+
+  const sel = $("theme");
+  if (sel.options.length !== s.themes.length) {
+    sel.innerHTML = s.themes.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");
+  }
+  if (document.activeElement !== sel) sel.value = s.theme;
+
+  $("party-url").textContent = s.party_url;
+  $("party-url").href = s.party_url;
+  const screen = new URL(s.party_url);
+  screen.pathname = "/screen";
+  $("screen-url").textContent = screen.href;
+  $("closed").textContent = s.closed ? "Rouvrir" : "Fermer la soirée";
+  $("closed").classList.toggle("danger", !s.closed);
+  $("closed-state").textContent = s.closed ? "fermé : plus personne n'ajoute" : "ouvert";
+}
+
+async function refresh() {
+  const { status, data } = await api("/api/host/state");
+  if (status === 200) render(data);
+}
+
+async function act(path, body, okText) {
+  const { status, data } = await api(path, body || {});
+  if (status === 200) { if (okText) banner(okText, true); }
+  else if (status !== 401) banner(data.error || "Erreur", false);
+  refresh();
+}
+
+$("theme").addEventListener("change", (e) => act("/api/host/theme", { theme: e.target.value }, "Thème de l'écran changé"));
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.remove) act("/api/host/remove", { item_id: b.dataset.remove }, "Retiré (jeton rendu)");
+  if (b.dataset.grant) act("/api/host/grant", { guest_id: b.dataset.grant, n: Number(b.dataset.n) });
+  if (b.dataset.fallbackRemove) act("/api/host/fallback/remove", { uri: b.dataset.fallbackRemove }, "Playlist retirée");
+  if (b.dataset.ban) act("/api/host/ban", { guest_id: b.dataset.ban, banned: b.dataset.banned === "true" });
+});
+
+$("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const { status } = await api("/api/host/login", { pin: $("pin").value });
+  if (status === 200) { $("pin").value = ""; refresh(); listen(); loadPlaylists(); }
+  else banner(status === 429 ? "Trop d'essais, attends une minute." : "Mauvais code.", false);
+});
+$("copy-screen").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("screen-url").textContent);
+    banner("Adresse copiée", true);
+  } catch (_) {
+    getSelection().selectAllChildren($("screen-url")); // no clipboard access: select it for a manual copy
+    banner("Copie impossible : l'adresse est sélectionnée.", false);
+  }
+});
+$("skip").addEventListener("click", async () => {
+  const { status, data } = await api("/api/host/skip", heard ? { item_id: heard.id } : {});
+  if (status === 200) banner(data.skipped === false ? "Ce titre se terminait déjà : rien n'a été passé." : "Titre passé", data.skipped !== false);
+  else if (status !== 401) banner(data.error || "Erreur", false);
+});
+$("closed").addEventListener("click", () => {
+  const closing = !state.closed;
+  if (closing && !confirm("Fermer la soirée ? Les invités ne pourront plus rien ajouter.")) return;
+  act("/api/host/closed", { closed: closing }, closing ? "Soirée fermée" : "Soirée rouverte");
+});
+$("volume").addEventListener("input", (e) => {
+  $("vol-val").textContent = e.target.value;
+  clearTimeout(volumeTimer);
+  volumeTimer = setTimeout(() => api("/api/host/volume", { level: Number(e.target.value) }), 150);
+});
+$("fade").addEventListener("input", (e) => {
+  $("fade-val").textContent = e.target.value;
+  clearTimeout(fadeTimer);
+  fadeTimer = setTimeout(() => act("/api/host/fade", { seconds: Number(e.target.value) }, "Fondu enregistré"), 150);
+});
+$("settings").addEventListener("submit", (e) => {
+  e.preventDefault();
+  act("/api/host/settings", {
+    initial: Number($("s-initial").value),
+    refill_minutes: Number($("s-refill").value),
+    cap: Number($("s-cap").value),
+  }, "Réglages enregistrés");
+});
+
+const FALLBACK_ERRORS = {
+  bad_playlist: "Ce n'est pas un lien de playlist (Spotify, YouTube) ni une playlist connue.",
+  empty_playlist: "Playlist vide ou introuvable.",
+  unavailable: "Le lecteur ne répond pas, réessaie.",
+};
+
+async function addFallback(text) {
+  if (!text) return;
+  const { status, data } = await api("/api/host/fallback", { text });
+  if (status === 200) banner(`« ${data.name} » ajoutée (${data.count} titres)`, true);
+  else if (status !== 401) banner(FALLBACK_ERRORS[data.error] || "Erreur", false);
+  refresh();
+}
+
+async function loadPlaylists() {
+  const { status, data } = await api("/api/host/playlists");
+  if (status !== 200) return;
+  const sel = $("fallback-select");
+  sel.innerHTML = `<option value="">${data.length ? "Mes playlists" : "Aucune playlist trouvée dans Mopidy"}</option>` +
+    data.map((p) => `<option value="${esc(p.uri)}">${esc(p.name)} (${esc(p.uri.split(":")[0])})</option>`).join("");
+}
+
+$("fallback-pick").addEventListener("submit", (e) => {
+  e.preventDefault();
+  addFallback($("fallback-select").value);
+});
+$("fallback-paste").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await addFallback($("fallback-link").value.trim());
+  $("fallback-link").value = "";
+});
+
+let es = null;
+function listen() {
+  if (es) return;
+  es = new EventSource("/api/events");
+  es.onmessage = () => refresh();
+}
+
+refresh().then(() => { if (state) { listen(); loadPlaylists(); } });
+setInterval(refresh, 10000);

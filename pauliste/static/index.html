@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#141415">
+  <title>Pauliste</title>
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="icon" href="/static/icon-192.png">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Pauliste">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="preload" href="/static/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<!-- Icons: Lucide (ISC licence) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-clipboard" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7.5 7.5 4.5-4.5 4.5 4.5"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></symbol>
+  <symbol id="i-square-plus" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="3"/><path d="M12 8v8"/><path d="M8 12h8"/></symbol>
+</svg>
+<main>
+  <header class="top">
+    <h1 class="wordmark"><span class="token" aria-hidden="true"></span>Pauliste</h1>
+  </header>
+  <div id="banner" class="banner hidden" role="status"></div>
+
+  <!-- 1. Choose a pseudo -->
+  <section id="join" class="card hidden">
+    <h2>Rejoindre la soirée</h2>
+    <p id="join-pending" class="hidden">Choisis un pseudo, ton titre sera ajouté juste après</p>
+    <form id="join-form" class="row">
+      <input id="name" type="text" maxlength="24" placeholder="Ton pseudo" autocomplete="nickname" required>
+      <button type="submit">C'est parti</button>
+    </form>
+  </section>
+
+  <div id="app" class="hidden">
+    <!-- 2. Install on the home screen -->
+    <section id="install" class="card hidden">
+      <h2>Pauliste sur ton téléphone</h2>
+      <button id="install-btn" class="big"><svg class="ico"><use href="#i-download"/></svg>Ajouter à l'écran d'accueil</button>
+      <p id="install-android-hint" class="guide hidden">
+        Ensuite, partage tes titres depuis Spotify, Deezer ou YouTube → <b>Pauliste</b>.
+      </p>
+      <div id="install-android-manual" class="guide hidden">
+        <p>Dans Chrome : menu <b>⋮</b> → <b>Ajouter à l'écran d'accueil</b> (ou <b>Installer l'application</b>).</p>
+      </div>
+      <div id="install-firefox" class="guide hidden">
+        <p>Firefox ne permet pas d'installer depuis ce bouton. À la main : menu <b>⋮</b> →
+          <b>Ajouter l'application à l'écran d'accueil</b> (parfois sous <b>Plus</b>).</p>
+        <p>Pour que Pauliste apparaisse aussi dans le menu <b>Partager</b> de Spotify, Deezer ou YouTube,
+          installe-la plutôt avec Chrome. Tu gardes ton pseudo et tes jetons.</p>
+        <div class="stack">
+          <a id="open-chrome" href="#"><button class="secondary" type="button">Ouvrir dans Chrome</button></a>
+          <button id="copy-link-firefox" class="link" type="button">Ou copier le lien pour Chrome</button>
+        </div>
+      </div>
+      <div id="install-ios" class="guide hidden">
+        <ol class="steps">
+          <li>Touche <svg class="ico sm" aria-label="Partager"><use href="#i-share"/></svg> <b>Partager</b> en bas de Safari</li>
+          <li>Choisis <b>Sur l'écran d'accueil</b> <svg class="ico sm"><use href="#i-square-plus"/></svg>, en faisant défiler si besoin</li>
+          <li>Touche <b>Ajouter</b> : l'icône Pauliste apparaît sur ton écran</li>
+        </ol>
+      </div>
+      <div id="install-inapp" class="guide hidden">
+        <p>Tu es dans le navigateur d'une appli. Ouvre ce lien dans <b>Chrome</b> ou <b>Safari</b> pour l'installer.</p>
+        <button id="copy-link" class="secondary big"><svg class="ico"><use href="#i-copy"/></svg>Copier le lien</button>
+      </div>
+      <button id="install-later" class="link">Plus tard</button>
+    </section>
+
+    <section id="shortcut" class="card hidden">
+      <h2>Partager depuis Spotify ou Deezer sur iPhone</h2>
+      <p class="guide">Installe le raccourci <b>« Ajouter à la soirée »</b> : il apparaîtra dans le menu Partager de tes applis.</p>
+      <a id="shortcut-link" href="#"><button class="secondary big" type="button">Installer le raccourci</button></a>
+    </section>
+
+    <!-- 3. Tokens + add -->
+    <section class="card">
+      <div class="purse">
+        <div><span id="balance" class="n">–</span><span id="balance-label" class="unit">jetons</span></div>
+        <div id="dots" class="coins" aria-hidden="true"></div>
+      </div>
+      <div id="next"></div>
+    </section>
+
+    <section class="card">
+      <h2>Ajouter un titre</h2>
+      <form id="add-form" class="search" role="search">
+        <svg class="ico"><use href="#i-search"/></svg>
+        <input id="link" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false"
+               placeholder="Titre, artiste ou lien" aria-label="Chercher un titre ou coller un lien">
+      </form>
+      <div id="search-status" class="small muted hidden"></div>
+      <ul id="results" class="results"></ul>
+      <p class="hint" id="share-hint">Tu peux aussi partager un titre depuis Spotify, Deezer ou YouTube.</p>
+      <button id="paste" class="link hidden" type="button"><svg class="ico sm"><use href="#i-clipboard"/></svg>Coller un lien</button>
+    </section>
+
+    <!-- 4. What's playing -->
+    <section class="card">
+      <h2>En ce moment</h2>
+      <div id="now" class="now"><div class="cover"></div><div class="empty">Rien ne joue pour l'instant</div></div>
+    </section>
+
+    <section class="card">
+      <h2>À suivre</h2>
+      <ol id="queue" class="queue"></ol>
+      <p id="queue-empty" class="small muted">La file est vide : ton titre passera juste après celui-ci</p>
+    </section>
+  </div>
+</main>
+<script src="/static/guest.js"></script>
+</body>
+</html>

@@ -1,0 +1,188 @@
+"""Thin async client for Mopidy's HTTP JSON-RPC API."""
+
+from __future__ import annotations
+
+import itertools
+from dataclasses import replace
+from typing import Any
+
+import httpx
+
+from .models import Source, Track
+
+_SOURCES: dict[str, Source] = {
+    "spotify": "spotify",
+    "youtube": "youtube",
+    "yt": "youtube",
+    "ytmusic": "youtube",
+    "subidy": "subsonic",
+    "subsonic": "subsonic",
+}
+
+
+class MopidyError(Exception):
+    """Mopidy unreachable or returned an error."""
+
+
+class MopidyBusy(MopidyError):
+    """Mopidy did not answer in time: busy (e.g. resolving a YouTube track), not necessarily gone."""
+
+
+class MopidyLoadError(MopidyError):
+    """Mopidy is fine but cannot load this URI (track unplayable)."""
+
+
+def track_from_mopidy(d: dict) -> Track:
+    uri = d["uri"]
+    scheme = uri.split(":", 1)[0]
+    if scheme not in _SOURCES:
+        raise ValueError(f"source inconnue : {uri}")
+    artists = d.get("artists") or []
+    return Track(
+        uri=uri,
+        title=d.get("name") or uri,
+        artist=(artists[0].get("name") or "") if artists else "",
+        source=_SOURCES[scheme],
+        duration_ms=d.get("length"),
+        isrc=d.get("isrc"),
+    )
+
+
+class MopidyClient:
+    def __init__(self, base_url: str, http: httpx.AsyncClient, timeout: float = 10.0):
+        self._url = base_url.rstrip("/") + "/mopidy/rpc"
+        self._http = http
+        self._timeout = timeout
+        self._ids = itertools.count(1)
+
+    async def call(self, method: str, **params: Any) -> Any:
+        payload = {"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params}
+        try:
+            r = await self._http.post(self._url, json=payload, timeout=self._timeout)
+            r.raise_for_status()
+            body = r.json()
+        except httpx.TimeoutException as e:
+            raise MopidyBusy(f"{method}: {e!r}") from e
+        except (httpx.HTTPError, ValueError) as e:
+            raise MopidyError(f"{method}: {e}") from e
+        if "error" in body:
+            err = body["error"]
+            raise MopidyError(f"{method}: {err.get('message', err)}")
+        return body.get("result")
+
+    async def lookup(self, uri: str) -> Track | None:
+        res = await self.call("core.library.lookup", uris=[uri])
+        tracks = (res or {}).get(uri) or []
+        if not tracks:
+            return None
+        try:
+            track = track_from_mopidy(tracks[0])
+        except ValueError:
+            return None
+        image = await self.image(uri)
+        if image:
+            track = replace(track, image=image)
+        return track
+
+    async def image(self, uri: str) -> str | None:
+        """Largest image Mopidy has for a track, album or playlist URI."""
+        try:
+            res = await self.call("core.library.get_images", uris=[uri])
+        except MopidyError:
+            return None
+        images = (res or {}).get(uri) or []
+        if not images:
+            return None
+        return max(images, key=lambda i: i.get("width") or 0).get("uri")
+
+    async def get_images(self, uris: list[str]) -> dict[str, str]:
+        """Largest image per URI, for those that have one."""
+        res = await self.call("core.library.get_images", uris=uris)
+        out = {}
+        for uri, images in (res or {}).items():
+            if images:
+                out[uri] = max(images, key=lambda i: i.get("width") or 0).get("uri")
+        return out
+
+    async def search(self, query: dict[str, list[str]], uris: list[str]) -> list[Track]:
+        res = await self.call("core.library.search", query=query, uris=uris, exact=False)
+        out: list[Track] = []
+        for result in res or []:
+            for t in result.get("tracks") or []:
+                try:
+                    out.append(track_from_mopidy(t))
+                except ValueError:
+                    pass
+        return out
+
+    async def load_and_play(self, uri: str) -> int:
+        """Play this now, forgetting the rest. Returns its tracklist id."""
+        await self.call("core.tracklist.clear")
+        added = await self.call("core.tracklist.add", uris=[uri])
+        if not added:
+            raise MopidyLoadError(f"impossible de charger {uri}")
+        await self.call("core.playback.play", tlid=added[0]["tlid"])
+        return added[0]["tlid"]
+
+    async def enqueue(self, uri: str) -> int | None:
+        """Put a track after the others: Mopidy downloads it ahead (YouTube) and plays it without a gap."""
+        added = await self.call("core.tracklist.add", uris=[uri])
+        return added[0]["tlid"] if added else None
+
+    async def dequeue(self, tlids: list[int]) -> None:
+        if tlids:
+            await self.call("core.tracklist.remove", criteria={"tlid": tlids})
+
+    async def play_tlid(self, tlid: int) -> bool:
+        """Play a track put with enqueue(). False if Mopidy has forgotten it."""
+        if await self.call("core.tracklist.index", tlid=tlid) is None:
+            return False
+        await self.call("core.playback.play", tlid=tlid)
+        return True
+
+    async def current_tlid(self) -> int | None:
+        return await self.call("core.playback.get_current_tlid")
+
+    async def stop(self) -> None:
+        await self.call("core.playback.stop")
+
+    async def seek(self, ms: int) -> None:
+        await self.call("core.playback.seek", time_position=ms)
+
+    async def pause(self) -> None:
+        await self.call("core.playback.pause")
+
+    async def resume(self) -> None:
+        await self.call("core.playback.resume")
+
+    async def state(self) -> str:
+        return await self.call("core.playback.get_state")
+
+    async def position_ms(self) -> int:
+        return (await self.call("core.playback.get_time_position")) or 0
+
+    async def current_uri(self) -> str | None:
+        t = await self.call("core.playback.get_current_track")
+        return t.get("uri") if t else None
+
+    async def get_volume(self) -> int:
+        return (await self.call("core.mixer.get_volume")) or 0
+
+    async def set_volume(self, level: int) -> None:
+        await self.call("core.mixer.set_volume", volume=max(0, min(100, int(level))))
+
+    async def list_playlists(self) -> list[dict]:
+        """Playlists Mopidy knows (the host's Spotify and Subsonic playlists)."""
+        refs = await self.call("core.playlists.as_list")
+        return [{"uri": r["uri"], "name": r.get("name") or r["uri"]} for r in refs or []]
+
+    async def playlist_name(self, uri: str) -> str | None:
+        pl = await self.call("core.playlists.lookup", uri=uri)
+        return pl.get("name") if pl else None
+
+    async def expand(self, uri: str) -> list[str]:
+        items = await self.call("core.playlists.get_items", uri=uri)
+        if items:
+            return [i["uri"] for i in items]
+        res = await self.call("core.library.lookup", uris=[uri])
+        return [t["uri"] for t in (res or {}).get(uri) or []]

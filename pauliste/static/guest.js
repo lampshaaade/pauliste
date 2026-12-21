@@ -1,0 +1,361 @@
+"use strict";
+
+const MESSAGES = {
+  no_tokens: (m) => `Plus de jeton pour l'instant. Le prochain arrive dans ${m} min.`,
+  no_link: () => "Je ne reconnais pas ce lien. Partage un titre depuis Spotify, Deezer, YouTube ou Subsonic.",
+  unknown_link: () => "Je ne reconnais pas ce lien. Partage un titre depuis Spotify, Deezer, YouTube ou Subsonic.",
+  not_a_track: () => "Partage un seul titre, pas un album ou une playlist.",
+  not_found: () => "Titre introuvable sur nos sources.",
+  no_youtube: () => "Introuvable sur YouTube. Essaie une autre version du titre.",
+  unsupported: () => "Titre introuvable sur nos sources.",
+  duplicate: () => "Ce titre est déjà dans la file.",
+  banned: () => "L'hôte a désactivé tes ajouts.",
+  slow_down: () => "Doucement, réessaie dans une minute.",
+  no_guest: () => "Choisis d'abord un pseudo.",
+  bad_name: () => "Le pseudo doit faire entre 1 et 24 caractères.",
+  closed: () => "La soirée est terminée. Merci d'être venu·e.",
+  network: () => "Connexion perdue, réessaie.",
+  unavailable: () => "Le lecteur redémarre, réessaie dans un instant.",
+};
+const ADDED = "Ajouté. Il passera à ton tour.";
+const SOURCES = { spotify: "Spotify", subsonic: "Bibliothèque", youtube: "YouTube" };
+const LINK_RE = /^\s*\S*(https?:\/\/|spotify:)/i;
+const DISMISS_KEY = "pauliste.install.later";
+
+const $ = (id) => document.getElementById(id);
+const ICON = (name) => `<svg class="ico"><use href="#i-${name}"/></svg>`;
+const ua = navigator.userAgent;
+const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isAndroid = /Android/.test(ua);
+const isFirefoxAndroid = isAndroid && /Firefox\//.test(ua); // no install prompt, no share target
+const inAppBrowser = /FBAN|FBAV|Instagram|Messenger|Snapchat|TikTok|Line\/|; wv\)/.test(ua);
+const isStandalone = () =>
+  window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+
+let me = null;
+let nextAt = null; // epoch ms of the next token
+let installEvent = null;
+let config = {};
+
+function minutes(seconds) {
+  return Math.max(1, Math.ceil((seconds || 0) / 60));
+}
+
+function errorText(code, secondsToNext) {
+  const f = MESSAGES[code] || MESSAGES.not_found;
+  return f(minutes(secondsToNext));
+}
+
+function banner(text, ok) {
+  const b = $("banner");
+  b.textContent = text;
+  b.className = "banner " + (ok ? "ok" : "err");
+  clearTimeout(banner.t);
+  banner.t = setTimeout(() => b.classList.add("hidden"), 6000);
+}
+
+async function api(path, body) {
+  const opts = body === undefined ? {} : {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  };
+  const r = await fetch(path, { credentials: "same-origin", ...opts });
+  let data = {};
+  try { data = await r.json(); } catch (_) { /* not json */ }
+  return { status: r.status, data };
+}
+
+// ---- identity ---------------------------------------------------------
+function cleanUrl() {
+  const u = new URL(location.href);
+  ["added", "error", "join", "k"].forEach((p) => u.searchParams.delete(p));
+  history.replaceState(null, "", u.pathname + u.search);
+}
+
+function putKeyInUrl() {
+  // Only while the iPhone install guide is open: "Sur l'écran d'accueil" may use
+  // the current URL, and the key makes the icon open as the same guest. Never
+  // left in the address bar otherwise (a copied link would clone the guest).
+  if (me && me.k) history.replaceState(null, "", "/?k=" + encodeURIComponent(me.k));
+}
+
+function refreshManifest() {
+  // The manifest was fetched before joining (start_url "/"): fetch it again so
+  // the installed app's start_url carries this guest's key.
+  const link = document.querySelector('link[rel="manifest"]');
+  if (link) link.href = "/manifest.webmanifest?v=" + Date.now();
+}
+
+function renderMe() {
+  const joined = !!(me && me.guest);
+  $("join").classList.toggle("hidden", joined);
+  $("app").classList.toggle("hidden", !joined);
+  if (!joined) return;
+  const n = me.balance;
+  $("balance").textContent = n;
+  $("balance-label").textContent = n > 1 ? "jetons" : "jeton";
+  const cap = Math.max(me.cap || 0, n, 0);
+  $("dots").innerHTML = Array.from({ length: Math.min(cap, 12) }, (_, i) =>
+    `<span class="token${i < n ? "" : " empty"}"></span>`).join("");
+  nextAt = me.seconds_to_next == null ? null : Date.now() + me.seconds_to_next * 1000;
+  tickNext();
+  renderInstall();
+}
+
+function tickNext() {
+  const el = $("next");
+  if (!me || !me.guest) return;
+  if (me.guest.banned) { el.textContent = MESSAGES.banned(); return; }
+  if (nextAt == null) { el.textContent = "Maximum atteint"; return; }
+  const s = Math.round((nextAt - Date.now()) / 1000);
+  if (s <= 0) { refreshMe(); return; }
+  el.textContent = `Prochain jeton dans ${minutes(s)} min`;
+}
+
+async function refreshMe() {
+  const { status, data } = await api("/api/me");
+  if (status === 200) { me = data; renderMe(); }
+}
+
+// ---- install ----------------------------------------------------------
+function dismissed() {
+  return Number(localStorage.getItem(DISMISS_KEY) || 0) > Date.now();
+}
+
+function renderInstall() {
+  const show = !isStandalone() && !dismissed() && (isIOS || isAndroid || installEvent);
+  $("install").classList.toggle("hidden", !show);
+  $("shortcut").classList.toggle("hidden", !(isIOS && config.ios_shortcut_url && (isStandalone() || dismissed() || !show)));
+  if (config.ios_shortcut_url) $("shortcut-link").href = config.ios_shortcut_url;
+  $("share-hint").textContent = isStandalone() && isAndroid && !isFirefoxAndroid
+    ? "Tu peux aussi partager un titre depuis Spotify, Deezer ou YouTube → Pauliste."
+    : "Tu peux aussi coller un lien Spotify, Deezer ou YouTube dans le champ.";
+}
+
+function personalLink() {
+  // Same guest in another browser of this phone. Only for an explicit tap (see putKeyInUrl).
+  return location.origin + "/" + (me && me.k ? "?k=" + encodeURIComponent(me.k) : "");
+}
+
+async function copyLink() {
+  try {
+    await navigator.clipboard.writeText(personalLink());
+    banner("Lien copié. Il est personnel : garde-le pour toi.", true);
+  } catch (_) {
+    banner("Copie impossible : ouvre le QR code de la soirée avec Chrome.", false);
+  }
+}
+
+async function onInstall() {
+  ["install-android-hint", "install-android-manual", "install-firefox", "install-ios", "install-inapp"].forEach((id) =>
+    $(id).classList.add("hidden"));
+  if (inAppBrowser) { $("install-inapp").classList.remove("hidden"); return; }
+  if (installEvent) {
+    installEvent.prompt();
+    const choice = await installEvent.userChoice;
+    installEvent = null;
+    if (choice.outcome === "accepted") $("install-android-hint").classList.remove("hidden");
+    return;
+  }
+  if (isIOS) {
+    $("install-ios").classList.remove("hidden");
+    putKeyInUrl();
+    setTimeout(cleanUrl, 120000);
+    return;
+  }
+  if (isFirefoxAndroid) {
+    $("open-chrome").href = personalLink().replace(/^https?:/, "intent:") +
+      `#Intent;scheme=${location.protocol.slice(0, -1)};package=com.android.chrome;end`;
+    $("install-firefox").classList.remove("hidden");
+    return;
+  }
+  $("install-android-manual").classList.remove("hidden");
+  $("install-android-hint").classList.remove("hidden");
+}
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installEvent = e;
+  renderInstall();
+});
+window.addEventListener("appinstalled", () => {
+  $("install").classList.add("hidden");
+  banner("Pauliste est installée. Partage tes titres depuis Spotify, Deezer ou YouTube → Pauliste.", true);
+});
+
+// ---- now playing ------------------------------------------------------
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function renderState(s) {
+  const now = $("now");
+  if (s.now_playing) {
+    const t = s.now_playing;
+    now.innerHTML = `<div class="cover" style="${t.image ? `background-image:url('${esc(t.image)}')` : ""}"></div>
+      <div class="meta"><div class="title">${esc(t.title)}</div><div class="artist">${esc(t.artist)}</div>
+      <div class="who">${t.guest_name ? "Ajouté par " + esc(t.guest_name) : "Playlist de la soirée"}</div></div>`;
+  } else {
+    now.innerHTML = `<div class="cover"></div><div class="empty">Rien ne joue pour l'instant</div>`;
+  }
+  $("queue").innerHTML = s.queue.map((t) =>
+    `<li class="numbered"><span class="item"><span class="t">${esc(t.title)}</span><span class="a">${esc(t.artist)}</span></span>
+     <span class="by">${esc(t.guest_name || "")}</span></li>`).join("");
+  $("queue-empty").classList.toggle("hidden", s.queue.length > 0);
+}
+
+function listen() {
+  const es = new EventSource("/api/events");
+  es.onmessage = (e) => renderState(JSON.parse(e.data));
+  // EventSource reconnects by itself
+}
+
+// ---- actions ----------------------------------------------------------
+async function join(e) {
+  e.preventDefault();
+  const { status, data } = await api("/api/join", { name: $("name").value });
+  if (status !== 200) { banner(errorText(data.error), false); return; }
+  me = data;
+  renderMe();
+  refreshManifest();
+  const r = data.add_result;
+  if (r) banner(r.ok ? ADDED : errorText(r.error, r.seconds_to_next), r.ok);
+}
+
+// ---- add: search results or a pasted link ------------------------------
+async function sendAdd(body, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const { status, data } = await api("/api/add", body);
+    if (status === 0) throw new Error();
+    banner(data.ok ? ADDED : errorText(data.error, data.seconds_to_next), !!data.ok);
+    if (data.ok) clearSearch();
+    else if (btn) btn.disabled = false;
+  } catch (_) {
+    banner(MESSAGES.network(), false);
+    if (btn) btn.disabled = false;
+  } finally {
+    refreshMe();
+  }
+}
+
+function clearSearch() {
+  $("link").value = "";
+  $("results").innerHTML = "";
+  searchStatus("");
+  $("link").blur();
+}
+
+function searchStatus(text) {
+  $("search-status").textContent = text;
+  $("search-status").classList.toggle("hidden", !text);
+}
+
+let searchTimer = null;
+let searchCtl = null;
+
+function onSearchInput() {
+  clearTimeout(searchTimer);
+  if (searchCtl) searchCtl.abort();
+  const q = $("link").value.trim();
+  if (LINK_RE.test(q)) { // a pasted link: one row to add it as is
+    searchStatus("");
+    $("results").innerHTML = `<li><div class="cover sm"></div>
+      <div class="item"><span class="t">Ajouter ce lien</span><span class="a">${esc(q)}</span></div>
+      <button class="plus" type="button" data-link="1" aria-label="Ajouter, 1 jeton">${ICON("plus")}</button></li>`;
+    return;
+  }
+  if (q.length < 2) { $("results").innerHTML = ""; searchStatus(""); return; }
+  searchTimer = setTimeout(() => search(q), 350);
+}
+
+async function search(q) {
+  searchCtl = new AbortController();
+  searchStatus("Recherche");
+  try {
+    const r = await fetch("/api/search?q=" + encodeURIComponent(q), { credentials: "same-origin", signal: searchCtl.signal });
+    const data = await r.json().catch(() => ({}));
+    if (q !== $("link").value.trim()) return; // typed on meanwhile
+    if (!r.ok) { $("results").innerHTML = ""; searchStatus(errorText(data.error)); return; }
+    searchStatus(data.length ? "" : "Aucun résultat. Essaie avec l'artiste et le titre.");
+    $("results").innerHTML = data.map((t) => `<li>
+      <div class="cover sm" style="${t.image ? `background-image:url('${esc(t.image)}')` : ""}"></div>
+      <div class="item"><span class="t">${esc(t.title)}</span><span class="a">${esc(t.artist)}</span>
+        <span class="src">${esc(SOURCES[t.source] || t.source)}${t.duration_ms ? " · " + duration(t.duration_ms) : ""}</span></div>
+      ${t.queued ? `<button class="plus" type="button" disabled aria-label="Déjà dans la file">${ICON("check")}</button>`
+                 : `<button class="plus" type="button" data-uri="${esc(t.uri)}" aria-label="Ajouter ${esc(t.title)}, 1 jeton">${ICON("plus")}</button>`}
+    </li>`).join("");
+  } catch (e) {
+    if (e.name !== "AbortError") searchStatus(MESSAGES.network());
+  }
+}
+
+function duration(ms) {
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function onResultClick(e) {
+  const btn = e.target.closest("button.plus");
+  if (!btn || btn.disabled) return;
+  if (btn.dataset.uri) sendAdd({ uri: btn.dataset.uri }, btn);
+  else if (btn.dataset.link) sendAdd({ text: $("link").value }, btn);
+}
+
+function add(e) {
+  e.preventDefault();
+  const q = $("link").value.trim();
+  if (LINK_RE.test(q)) { sendAdd({ text: q }); return; }
+  clearTimeout(searchTimer);
+  if (q.length >= 2) search(q);
+  $("link").blur(); // close the keyboard to show results
+}
+
+async function paste() {
+  try {
+    $("link").value = await navigator.clipboard.readText();
+    onSearchInput();
+  } catch (_) { /* permission refused */ }
+}
+
+function handleQuery() {
+  const q = new URLSearchParams(location.search);
+  if (q.has("added")) banner(ADDED, true);
+  if (q.has("error")) banner(errorText(q.get("error"), me && me.seconds_to_next), false);
+  if (q.has("join")) {
+    $("join-pending").classList.remove("hidden");
+    setTimeout(() => $("name").focus(), 100);
+  }
+}
+
+async function start() {
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  $("join-form").addEventListener("submit", join);
+  $("add-form").addEventListener("submit", add);
+  $("link").addEventListener("input", onSearchInput);
+  $("results").addEventListener("click", onResultClick);
+  $("install-btn").addEventListener("click", onInstall);
+  $("install-later").addEventListener("click", () => {
+    cleanUrl();
+    localStorage.setItem(DISMISS_KEY, String(Date.now() + 3600 * 1000));
+    renderInstall();
+  });
+  $("copy-link").addEventListener("click", copyLink);
+  $("copy-link-firefox").addEventListener("click", copyLink);
+  if (navigator.clipboard && navigator.clipboard.readText) {
+    $("paste").classList.remove("hidden");
+    $("paste").addEventListener("click", paste);
+  }
+  config = (await api("/api/config")).data || {};
+  const { data } = await api("/api/me");
+  me = data;
+  renderMe();
+  handleQuery();
+  cleanUrl();
+  listen();
+  setInterval(tickNext, 15000);
+  setInterval(refreshMe, 60000);
+}
+
+start();

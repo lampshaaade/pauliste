@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#141415">
+  <meta name="robots" content="noindex">
+  <title>Pauliste — hôte</title>
+  <link rel="icon" href="/static/icon-192.png">
+  <link rel="preload" href="/static/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<!-- Icons: Lucide (ISC licence) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 4v16l10-8z"/><path d="M19 5v14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></symbol>
+</svg>
+<main>
+  <header class="top">
+    <h1 class="wordmark"><span class="token" aria-hidden="true"></span>Pauliste</h1>
+    <span class="role">Hôte</span>
+    <span class="status"><span id="mopidy-label">Lecteur</span><span id="mopidy" class="dot" title="Mopidy"></span></span>
+  </header>
+  <div id="banner" class="banner hidden" role="status"></div>
+
+  <section id="login" class="card hidden">
+    <h2>Code hôte</h2>
+    <form id="login-form" class="row">
+      <input id="pin" type="password" inputmode="numeric" placeholder="PIN" autocomplete="current-password" required>
+      <button type="submit">Entrer</button>
+    </form>
+  </section>
+
+  <div id="panel" class="hidden">
+    <section class="card">
+      <h2>En ce moment</h2>
+      <p id="laptop-off" class="banner err inline hidden">Aucun lecteur connecté : la musique est en pause. Ouvre l'écran sur le laptop et lance le son.</p>
+      <div id="now" class="now"></div>
+      <button id="skip" class="secondary big"><svg class="ico"><use href="#i-skip"/></svg>Passer</button>
+      <p id="laptop-on" class="laptop hidden"></p>
+      <div class="slider">
+        <div class="label"><span>Volume</span><b id="vol-val"></b></div>
+        <input id="volume" type="range" min="0" max="100" step="1" aria-label="Volume">
+      </div>
+      <div id="fade-row" class="slider hidden">
+        <div class="label"><span>Fondu enchaîné</span><b><span id="fade-val"></span> s</b></div>
+        <input id="fade" type="range" min="0" max="12" step="1" aria-label="Fondu enchaîné, en secondes">
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>File d'attente</h2>
+      <table id="queue"></table>
+      <p id="queue-empty" class="small muted">Vide, la playlist de secours prend le relais</p>
+    </section>
+
+    <section class="section">
+      <h2>Invités</h2>
+      <table id="guests"></table>
+    </section>
+
+    <section class="section">
+      <h2>Playlist de secours</h2>
+      <p class="small muted lead">Joue quand la file est vide. Les playlists Spotify passent par YouTube.</p>
+      <table id="fallback"></table>
+      <p id="fallback-empty" class="small warn">Aucune playlist : silence quand la file est vide</p>
+      <div class="stack add-playlist">
+        <form id="fallback-pick" class="row">
+          <select id="fallback-select" aria-label="Mes playlists">
+            <option value="">Mes playlists</option>
+          </select>
+          <button type="submit" class="secondary">Ajouter</button>
+        </form>
+        <form id="fallback-paste" class="row">
+          <input id="fallback-link" type="text" placeholder="Lien de playlist Spotify ou YouTube" autocomplete="off">
+          <button type="submit" class="secondary">Ajouter</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Jetons</h2>
+      <form id="settings" class="grid">
+        <div><label for="s-initial">Au départ</label><input id="s-initial" type="number" min="0"></div>
+        <div><label for="s-refill">Recharge, min</label><input id="s-refill" type="number" min="1" step="any"></div>
+        <div><label for="s-cap">Maximum</label><input id="s-cap" type="number" min="1"></div>
+        <button type="submit" class="full">Enregistrer</button>
+      </form>
+    </section>
+
+    <section class="section">
+      <h2>Alertes</h2>
+      <ol id="alerts" class="queue small"></ol>
+      <p id="alerts-empty" class="small muted">Rien à signaler</p>
+    </section>
+
+    <section class="section">
+      <h2>Écran TV</h2>
+      <p class="small muted lead">Le thème change aussitôt sur la télé, sans la recharger.</p>
+      <select id="theme" aria-label="Thème de l'écran"></select>
+      <p class="small muted sub">Adresse à ouvrir sur le laptop ou la télé</p>
+      <div class="row">
+        <span id="screen-url" class="url"></span>
+        <button id="copy-screen" class="secondary icon" type="button" aria-label="Copier l'adresse" title="Copier"><svg class="ico"><use href="#i-copy"/></svg></button>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Lien de la soirée</h2>
+      <p class="url"><a id="party-url" href="#"></a></p>
+      <div class="switch">
+        <span>Accès des invités <span id="closed-state" class="small muted"></span></span>
+        <button id="closed" class="secondary sm danger"></button>
+      </div>
+    </section>
+  </div>
+</main>
+<script src="/static/host.js"></script>
+</body>
+</html>

@@ -1,0 +1,404 @@
+"""Feeds Mopidy one track at a time and keeps the music going.
+
+Mopidy holds the current track and the next ones, so that it downloads them
+ahead and moves on without a gap. They stay in our queue until they are really
+heard: the plan follows the queue, and the player notices when Mopidy has moved
+on. Each tick reads Mopidy's state and decides: keep going, move on,
+or treat the track as failed (refund, skip). When a laptop plays the sound,
+nothing starts and the track is paused while no laptop is listening.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+import secrets
+import time
+from dataclasses import replace
+from typing import Callable
+
+from .models import QueueItem
+from .mopidy import MopidyError, MopidyLoadError
+from .party import Party
+from .resolve import ResolveError, Resolver
+
+log = logging.getLogger(__name__)
+
+START_TIMEOUT_S = 8
+STALL_TIMEOUT_S = 10
+END_TOLERANCE_MS = 5000
+AHEAD = 2  # tracks given to Mopidy after the current one
+LOCK_MS = 15000  # near the end Mopidy may already be loading the next track: leave it alone
+PLAN_RETRY_S = 30
+FALLBACK_TRIES = 5  # Spotify tracks looked up on YouTube per tick before giving the lock back
+
+
+class Player:
+    decks = False  # one Mopidy: no crossfade
+    def __init__(
+        self,
+        party: Party,
+        mopidy,
+        resolver: Resolver,
+        fallback_uris: list[str],
+        clock: Callable[[], float] = time.monotonic,
+        rng: random.Random | None = None,
+        listening: Callable[[], bool] | None = None,
+        on_skip: Callable[[], None] | None = None,
+    ):
+        self.party = party
+        self.mopidy = mopidy
+        self.library = mopidy  # where fallback tracks are looked up (any reachable deck with two)
+        self.resolver = resolver
+        self.fallback_uris = list(fallback_uris)
+        self.clock = clock
+        self.rng = rng or random.Random()
+        self.listening = listening  # None: Mopidy plays on its own sound card
+        self.on_skip = on_skip
+        self._absent_since: float | None = None  # laptop gone during the current track
+        self.current: QueueItem | None = None
+        self._started_at = 0.0
+        self._last_pos = 0
+        self._last_change = 0.0
+        self._seen_playing = False
+        self._fallback: list[tuple[str, str]] = []  # (track uri, playlist uri)
+        self._fallback_version = -1
+        self._reserve: list[QueueItem] = []  # fallback tracks chosen for the plan, not heard yet
+        self._tlid: int | None = None  # current track in Mopidy's tracklist
+        self._plan: list[tuple[int, QueueItem]] = []  # next ones, in Mopidy's tracklist
+        self._planned: dict[int, QueueItem] = {}  # every track planned since the current one started
+        self._unloadable: set[str] = set()  # item ids Mopidy refused to load ahead
+        self._plan_retry_at = 0.0
+        self._reserve_retry_at = 0.0
+        self._lock = asyncio.Lock()  # tick and host skip never interleave
+
+    # ---- main loop ----------------------------------------------------
+    async def run(self, interval: float = 1.0) -> None:
+        while True:
+            try:
+                await self.tick()
+            except Exception:  # never let the loop die
+                log.exception("player tick failed")
+            await asyncio.sleep(interval)
+
+    async def tick(self) -> None:
+        async with self._lock:
+            await self._tick()
+
+    async def _tick(self) -> None:
+        try:
+            state = await self.mopidy.state()
+        except MopidyError:
+            self.party.set_mopidy_ok(False)
+            return
+        self.party.set_mopidy_ok(True)
+        try:
+            await self._decide(state)
+        except MopidyError:
+            log.warning("mopidy error during tick", exc_info=True)
+            self.party.set_mopidy_ok(False)
+
+    async def _decide(self, state: str) -> None:
+        if self.party.closed:
+            if self.current or self.party.now_playing:
+                await self.mopidy.stop()
+                self.current = None
+                self.party.set_now_playing(None)
+            return
+        if self.listening and not self.listening():
+            if self.current and self._absent_since is None:
+                self._absent_since = self.clock()
+            if state == "playing":
+                await self.mopidy.pause()
+            return
+        if self.current is None:
+            if self.party.now_playing:  # restarted mid-track
+                await self._play(self.party.now_playing)
+            else:
+                await self._advance()
+            return
+
+        if self._absent_since is not None and await self._laptop_back(state):
+            return
+
+        if state == "playing":
+            tlid = await self.mopidy.current_tlid()
+            if tlid != self._tlid and tlid in self._planned:
+                await self._moved_on(tlid)
+                return
+
+        pos = await self.mopidy.position_ms()
+        now = self.clock()
+        if state == "playing":
+            self._seen_playing = True
+            if pos != self._last_pos:
+                self._last_pos = pos
+                self._last_change = now
+            elif now - self._last_change >= STALL_TIMEOUT_S:
+                duration = self.current.track.duration_ms
+                if duration is not None and pos >= duration - END_TOLERANCE_MS:
+                    await self._advance()  # finished: it is the next one that does not come
+                else:
+                    await self._failed("stalled")
+                return
+            await self._plan_ahead(pos)
+            return
+
+        if not self._seen_playing:
+            if now - self._started_at >= START_TIMEOUT_S:
+                await self._failed("no_start")
+            return
+
+        duration = self.current.track.duration_ms
+        reached = max(self._last_pos, pos)
+        if duration is None or reached >= duration - END_TOLERANCE_MS:
+            await self._advance()
+        elif await self.mopidy.current_uri() != self.current.track.uri:
+            # Mopidy restarted and lost its tracklist: play the track again.
+            await self._play(self.current)
+        else:
+            await self._failed("interrupted")
+
+    async def _laptop_back(self, state: str) -> bool:
+        """True when this tick is done."""
+        if state == "paused":
+            await self.mopidy.resume()
+        now = self.clock()
+        self.party.shift_now_playing(now - self._absent_since)
+        self._absent_since = None
+        self._started_at = self._last_change = now
+        if state == "stopped" and not self._seen_playing:
+            await self._play(self.current)  # lost before it was heard
+            return True
+        return state == "paused"
+
+    # ---- next tracks, loaded ahead --------------------------------------
+    async def _plan_ahead(self, pos: int) -> None:
+        duration = self.current.track.duration_ms
+        if self._plan and (duration is None or pos > duration - LOCK_MS):
+            return
+        if self.clock() < self._plan_retry_at:
+            return
+        try:
+            await self._sync(await self._wanted())
+        except MopidyError:
+            log.warning("could not load the next tracks ahead", exc_info=True)
+            self._plan_retry_at = self.clock() + PLAN_RETRY_S
+
+    async def _wanted(self) -> list[QueueItem]:
+        wanted = []
+        for item in self.party.queue.ordered()[:AHEAD]:
+            if item.track.source == "spotify" or item.id in self._unloadable:
+                return wanted  # _play handles it when its turn comes
+            wanted.append(item)
+        self._check_fallback_version()
+        if len(wanted) + len(self._reserve) < AHEAD and self.clock() >= self._reserve_retry_at:
+            item = await self._next_fallback()  # one per tick at most
+            if item:
+                self._reserve.append(item)
+            else:
+                self._reserve_retry_at = self.clock() + PLAN_RETRY_S
+        return (wanted + self._reserve)[:AHEAD]
+
+    async def _sync(self, wanted: list[QueueItem]) -> None:
+        """Make Mopidy's list match, touching only what changed."""
+        same = 0
+        while same < min(len(wanted), len(self._plan)) and wanted[same].id == self._plan[same][1].id:
+            same += 1
+        stale, self._plan = [tlid for tlid, _ in self._plan[same:]], self._plan[:same]
+        await self.mopidy.dequeue(stale)
+        for item in wanted[same:]:
+            tlid = await self.mopidy.enqueue(item.track.uri)
+            if tlid is None:
+                if item in self._reserve:
+                    self._reserve.remove(item)
+                self._unloadable.add(item.id)
+                return
+            self._plan.append((tlid, item))
+            self._planned[tlid] = item
+
+    async def _moved_on(self, tlid: int) -> None:
+        """Mopidy has started this track by itself, right after the previous one."""
+        if not self._seen_playing:  # it could not play the one we asked for
+            self._report_failure(self.current)
+        item, old = self._planned[tlid], [self._tlid]
+        while self._plan and any(t == tlid for t, _ in self._plan):
+            t, planned = self._plan.pop(0)
+            if t == tlid:
+                break
+            old.append(t)  # Mopidy jumped over it
+            if self._consume(planned):
+                self._report_failure(planned)
+        self._tlid = tlid
+        self._planned = dict(self._plan)
+        if not self._consume(item):  # removed by the host at the last second
+            self.current = None
+            self.party.set_now_playing(None)
+            await self._advance()
+            return
+        pos = await self._position_or_zero()
+        self.current = item
+        self.party.set_now_playing(item)
+        self.party.shift_now_playing(-pos / 1000)
+        self._start_timers()
+        self._last_pos = pos
+        self._seen_playing = True
+        await self.mopidy.dequeue([t for t in old if t is not None])
+
+    async def _position_or_zero(self) -> int:
+        try:
+            return await self.mopidy.position_ms()
+        except MopidyError:
+            return 0
+
+    def _consume(self, item: QueueItem) -> bool:
+        """The track is being played. False if it is no longer in the queue."""
+        if item in self._reserve:
+            self._reserve.remove(item)
+        return item.guest_id is None or self.party.take(item.id) is not None
+
+    # ---- transitions --------------------------------------------------
+    async def _advance(self) -> None:
+        self._check_fallback_version()
+        item = self.party.pop_next()
+        if item is None and self._reserve:
+            item = self._reserve.pop(0)
+        if item is None:
+            item = await self._next_fallback()
+        if item is None:
+            self.current = None
+            self.party.set_now_playing(None)
+            return
+        await self._play(item, loaded=next((t for t, planned in self._plan if planned.id == item.id), None))
+
+    async def _play(self, item: QueueItem, loaded: int | None = None) -> None:
+        """Play item. On a Mopidy outage the item stays as now_playing and the
+        next tick replays it (nothing is lost, nothing is refunded)."""
+        try:
+            if item.track.source == "spotify":  # saved by an older version
+                try:
+                    item = replace(item, track=await self.resolver.to_youtube(item.track))
+                except ResolveError:
+                    self.party.refund_failed(item)
+                    self.party.alert(f"Introuvable sur YouTube, passé : {item.track.title} — {item.track.artist}")
+                    self.current = None
+                    self.party.set_now_playing(None)
+                    return
+            self.current = item
+            self.party.set_now_playing(item)
+            plan, self._plan, self._planned, self._tlid = self._plan, [], {}, None
+            if loaded is not None and await self.mopidy.play_tlid(loaded):
+                self._tlid = loaded
+                before = [t for t, _ in plan].index(loaded)
+                self._plan = plan[before + 1:]
+                self._planned = dict(self._plan)
+            else:
+                self._tlid = await self.mopidy.load_and_play(item.track.uri)
+        except MopidyLoadError:
+            log.warning("unplayable %s", item.track.uri)
+            self.current = item
+            await self._failed("no_start")
+            return
+        except MopidyError:
+            log.warning("mopidy unavailable while loading %s", item.track.uri, exc_info=True)
+            self.current = None
+            self.party.set_now_playing(item)
+            self.party.set_mopidy_ok(False)
+            return
+        self._start_timers()  # once Mopidy has the stream (yt-dlp can take seconds)
+
+    def _start_timers(self) -> None:
+        now = self.clock()
+        self._started_at = now
+        self._last_change = now
+        self._last_pos = 0
+        self._seen_playing = False
+        self._absent_since = None
+
+    async def _failed(self, reason: str) -> None:
+        item = self.current
+        assert item is not None
+        log.warning("track failed (%s): %s", reason, item.track.uri)
+        self._report_failure(item)
+        # Forget it first: if _advance fails, the next tick must not refund it again.
+        self.current = None
+        self.party.set_now_playing(None)
+        await self._advance()
+
+    def _report_failure(self, item: QueueItem) -> None:
+        self.party.refund_failed(item)
+        self.party.alert(f"Titre illisible, passé : {item.track.title} — {item.track.artist}")
+
+    def _fallback_sources(self) -> list[str]:
+        """The host's playlists (host page) win over the FALLBACK_URIS setting."""
+        return [f["uri"] for f in self.party.fallback] or self.fallback_uris
+
+    def _check_fallback_version(self) -> None:
+        if self._fallback_version != self.party.fallback_version:
+            self._fallback_version = self.party.fallback_version
+            self._fallback = []
+            self._reserve = []
+            self._reserve_retry_at = 0.0
+
+    async def _next_fallback(self) -> QueueItem | None:
+        self._check_fallback_version()
+        misses = 0
+        for _ in range(2):  # refill once if exhausted
+            images = {f["uri"]: f.get("image") for f in self.party.fallback}
+            while self._fallback:
+                uri, playlist = self._fallback.pop(0)
+                track = await self.library.lookup(uri)
+                if track:
+                    if not track.image and images.get(playlist):
+                        track = replace(track, image=images[playlist])  # the playlist's cover
+                    if track.source == "spotify":
+                        try:
+                            track = await self.resolver.to_youtube(track)
+                        except ResolveError:
+                            misses += 1
+                            if misses >= FALLBACK_TRIES:
+                                return None  # the rest of the list waits for the next tick
+                            continue
+                    return QueueItem(secrets.token_hex(4), track, None, self.party.clock())
+            await self._load_fallback()
+            if not self._fallback:
+                return None
+        return None
+
+    async def _load_fallback(self) -> None:
+        uris: list[tuple[str, str]] = []
+        for source in self._fallback_sources():
+            try:
+                uris.extend((u, source) for u in await self.library.expand(source))
+            except MopidyError:
+                log.warning("fallback %s unavailable", source)
+        self.rng.shuffle(uris)
+        self._fallback = uris
+
+    # ---- host controls ------------------------------------------------
+    async def skip(self, item_id: str | None = None) -> bool:
+        """Move on. With item_id, only if that track is still the one playing: the
+        laptop plays a few seconds late, so the host may be hearing the previous one."""
+        async with self._lock:
+            if self.party.closed:
+                return False
+            now = self.party.now_playing
+            if item_id is not None and (now is None or now.id != item_id):
+                return False  # already over
+            if now is None and self.listening and not self.listening():
+                return False  # nothing to skip, and nobody to hear the next one
+            try:
+                if self.on_skip:  # silence now: loading the next track can take seconds
+                    await self.mopidy.stop()
+                    self.on_skip()
+                await self._advance()
+            except MopidyError:
+                self.party.set_mopidy_ok(False)
+            return True
+
+    async def set_volume(self, level: int) -> None:
+        await self.mopidy.set_volume(level)
+
+    async def get_volume(self) -> int:
+        return await self.mopidy.get_volume()

@@ -1,0 +1,373 @@
+import asyncio
+
+import httpx
+import pytest
+
+from pauliste.fairqueue import FairQueue
+from pauliste.models import QueueItem, Track
+from pauliste.party import Party
+from pauliste.resolve import Resolver
+from pauliste.store import Store
+from pauliste.tokens import TokenBook
+from tests.fakes import FakeMopidy
+
+SP = Track("spotify:track:aaa", "Dancing Queen", "ABBA", "spotify", 230000)
+SP2 = Track("spotify:track:bbb", "Waterloo", "ABBA", "spotify", 170000)
+YT_DQ = Track("youtube:video:dq", "Dancing Queen", "ABBA", "youtube", 231000)
+YT_WL = Track("youtube:video:wl", "Waterloo", "ABBA", "youtube", 171000)
+LINK = "https://open.spotify.com/track/aaa?si=1"
+LINK2 = "https://open.spotify.com/track/bbb"
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+
+@pytest.fixture
+async def env(tmp_path):
+    fake = FakeMopidy([SP, SP2, YT_DQ, YT_WL])
+    fake.search_results["youtube:|any=ABBA Dancing Queen"] = [YT_DQ]
+    fake.search_results["youtube:|any=ABBA Waterloo"] = [YT_WL]
+    clock = Clock()
+    async with httpx.AsyncClient() as http:
+        resolver = Resolver(fake, http)
+        party = Party(TokenBook(clock=clock), FairQueue(), resolver, Store(tmp_path / "state.json"), clock=clock)
+        yield party, fake, clock, tmp_path
+
+
+async def test_add_success_debits_and_queues(env):
+    party, fake, clock, _ = env
+    party.join("dev1", "Alice")
+    res = await party.add("dev1", f"Écoute ça {LINK}")
+    assert res.ok and res.error is None
+    assert res.balance == 2
+    assert res.item.track.uri == YT_DQ.uri
+    assert [i.id for i in party.queue.ordered()] == [res.item.id]
+
+
+async def test_add_no_tokens_does_not_resolve(env):
+    party, fake, clock, _ = env
+    g = party.join("dev1", "Alice")
+    party.tokens.grant(g.id, -3)
+    fake.lookups.clear()
+    res = await party.add("dev1", LINK)
+    assert not res.ok and res.error == "no_tokens"
+    assert fake.lookups == []
+    assert res.seconds_to_next == 1200
+
+
+async def test_unknown_link_no_debit(env):
+    party, *_ = env
+    party.join("dev1", "Alice")
+    res = await party.add("dev1", "https://example.com/x")
+    assert res.error == "unknown_link" and res.balance == 3
+    res = await party.add("dev1", "pas de lien")
+    assert res.error == "no_link" and res.balance == 3
+
+
+async def test_album_no_debit(env):
+    party, *_ = env
+    party.join("dev1", "Alice")
+    res = await party.add("dev1", "https://open.spotify.com/album/x")
+    assert res.error == "not_a_track" and res.balance == 3
+
+
+async def test_not_found_no_debit(env):
+    party, *_ = env
+    party.join("dev1", "Alice")
+    res = await party.add("dev1", "https://open.spotify.com/track/missing")
+    assert res.error == "not_found" and res.balance == 3
+
+
+async def test_duplicate_pending_uri_rejected_without_debit(env):
+    party, *_ = env
+    party.join("dev1", "Alice")
+    party.join("dev2", "Bob")
+    r1, r2 = await asyncio.gather(party.add("dev1", LINK), party.add("dev1", LINK))
+    assert sorted([r1.ok, r2.ok]) == [False, True]
+    assert {r1.error, r2.error} == {None, "duplicate"}
+    assert party.tokens.balance(party.guest("dev1").id) == 2
+    r3 = await party.add("dev2", LINK)
+    assert r3.error == "duplicate"
+    assert len(party.queue) == 1
+
+
+async def test_spotify_and_youtube_links_are_duplicates(env):
+    party, *_ = env
+    party.join("dev1", "Alice")
+    assert (await party.add("dev1", LINK)).ok
+    assert (await party.add("dev1", "https://youtu.be/dq")).error == "duplicate"
+
+
+async def test_official_video_of_queued_song_is_duplicate(env):
+    party, fake, *_ = env
+    party.join("dev1", "Alice")
+    g = party.join("dev2", "Bob")
+    fake.add(Track("youtube:video:clip", "ABBA - Dancing Queen (Official Video)", "AbbaVEVO", "youtube", 225000))
+    assert (await party.add("dev1", LINK)).ok
+    assert (await party.add("dev2", "https://youtu.be/clip")).error == "duplicate"
+    party.set_now_playing(party.pop_next())
+    assert (await party.add("dev2", "https://youtu.be/clip")).error == "duplicate"
+    assert party.tokens.balance(g.id) == 3
+
+
+async def test_same_spotify_link_is_duplicate_when_youtube_answers_differently(env):
+    party, fake, *_ = env
+    party.join("dev1", "Alice")
+    assert (await party.add("dev1", LINK)).ok
+    fake.search_results["youtube:|any=ABBA Dancing Queen"] = [Track("youtube:video:other", "Dancing Queen", "ABBA", "youtube", 230000)]
+    assert (await party.add("dev1", LINK)).error == "duplicate"
+
+
+async def test_no_youtube_version_keeps_token(env):
+    party, fake, *_ = env
+    party.join("dev1", "Alice")
+    fake.search_results.clear()
+    res = await party.add("dev1", LINK)
+    assert res.error == "no_youtube" and res.balance == 3
+    assert len(party.queue) == 0
+
+
+async def test_unknown_device_rejected(env):
+    party, *_ = env
+    res = await party.add("ghost", LINK)
+    assert res.error == "no_guest"
+
+
+async def test_banned_guest_rejected(env):
+    party, *_ = env
+    g = party.join("dev1", "Alice")
+    party.ban(g.id, True)
+    res = await party.add("dev1", LINK)
+    assert res.error == "banned"
+
+
+async def test_remove_refunds(env):
+    party, *_ = env
+    g = party.join("dev1", "Alice")
+    res = await party.add("dev1", LINK)
+    assert party.remove(res.item.id) is True
+    assert party.tokens.balance(g.id) == 3
+    assert len(party.queue) == 0
+    assert party.remove("nope") is False
+
+
+async def test_refund_failed(env):
+    party, *_ = env
+    g = party.join("dev1", "Alice")
+    res = await party.add("dev1", LINK)
+    item = party.pop_next()
+    party.refund_failed(item)
+    assert party.tokens.balance(g.id) == 3
+    party.refund_failed(QueueItem("f", SP, None, 0))  # fallback: no-op
+
+
+async def test_join_rename_and_validation(env):
+    party, *_ = env
+    g = party.join("dev1", "  Alice ")
+    assert g.name == "Alice"
+    g2 = party.join("dev1", "Alicia")
+    assert g2.id == g.id and g2.name == "Alicia"
+    assert party.guest("dev1").name == "Alicia"
+    assert party.guest("devX") is None
+    for bad in ["", "   ", "x" * 25]:
+        with pytest.raises(ValueError):
+            party.join("dev2", bad)
+
+
+async def test_guest_id_is_not_device_token(env):
+    party, *_ = env
+    g = party.join("dev1", "Alice")
+    assert g.id != "dev1"
+    assert "dev1" not in str(party.public_state())
+    assert "dev1" not in str(party.host_state())
+
+
+async def test_subscriber_receives_state_on_add(env):
+    party, *_ = env
+    party.join("dev1", "Alice")
+    q = party.subscribe()
+    await party.add("dev1", LINK)
+    state = await asyncio.wait_for(q.get(), 1)
+    while not q.empty():
+        state = q.get_nowait()
+    assert state["queue"][0]["title"] == "Dancing Queen"
+    assert state["queue"][0]["guest_name"] == "Alice"
+    party.unsubscribe(q)
+
+
+async def test_public_state_shape(env):
+    party, *_ = env
+    party.join("dev1", "Alice")
+    await party.add("dev1", LINK)
+    item = party.pop_next()
+    party.set_now_playing(item)
+    s = party.public_state()
+    assert s["now_playing"]["title"] == "Dancing Queen"
+    assert s["queue"] == []
+    assert s["closed"] is False
+
+
+async def test_host_state_lists_guests(env):
+    party, *_ = env
+    g = party.join("dev1", "Alice")
+    h = party.host_state()
+    assert h["guests"] == [{"id": g.id, "name": "Alice", "banned": False, "balance": 3, "seconds_to_next": 1200}]
+    assert h["settings"] == {"initial": 3, "refill_minutes": 20, "cap": 5, "fade_s": 6.0}
+    party.configure(4, 10, 6)
+    assert party.host_state()["settings"] == {"initial": 4, "refill_minutes": 10, "cap": 6, "fade_s": 6.0}
+
+
+async def test_grant(env):
+    party, *_ = env
+    g = party.join("dev1", "Alice")
+    party.grant(g.id, 2)
+    assert party.tokens.balance(g.id) == 5
+
+
+async def test_snapshot_roundtrip_restores_party(env):
+    party, fake, clock, tmp = env
+    a = party.join("dev1", "Alice")
+    b = party.join("dev2", "Bob")
+    await party.add("dev1", LINK)
+    await party.add("dev2", LINK2)
+    party.set_now_playing(party.pop_next())
+    party.ban(b.id, True)
+    clock.t += 100
+    restored = Party.restore(Store(tmp / "state.json").load(), party.resolver, Store(tmp / "state.json"), clock=clock)
+    assert restored.guest("dev1").id == a.id
+    assert restored.guest("dev2").banned
+    assert restored.tokens.balance(a.id) == 2
+    assert restored.tokens.seconds_to_next(a.id) == 1100
+    assert [i.id for i in restored.queue.ordered()] == [i.id for i in party.queue.ordered()]
+    assert restored.queue.played_count(a.id) == 1
+    assert restored.now_playing.id == party.now_playing.id
+
+
+async def test_add_when_mopidy_down_returns_unavailable(env):
+    party, fake, clock, _ = env
+    g = party.join("dev1", "Alice")
+    fake.down = True
+    res = await party.add("dev1", LINK)
+    assert res.error == "unavailable"
+    assert party.tokens.balance(g.id) == 3
+
+
+async def test_fallback_playlists_add_remove_and_persist(env):
+    party, fake, clock, tmp = env
+    assert party.fallback == []
+    party.add_fallback("spotify:playlist:p", "Ma playlist", 12)
+    party.add_fallback("subidy:playlist:9", "Secours", 30)
+    party.add_fallback("spotify:playlist:p", "Ma playlist", 12)  # no duplicate
+    assert [f["uri"] for f in party.fallback] == ["spotify:playlist:p", "subidy:playlist:9"]
+    assert party.host_state()["fallback"][1] == {"uri": "subidy:playlist:9", "name": "Secours", "count": 30, "image": None}
+    v = party.fallback_version
+    assert party.remove_fallback("spotify:playlist:p") is True
+    assert party.fallback_version > v
+    assert party.remove_fallback("nope") is False
+    restored = Party.restore(Store(tmp / "state.json").load(), party.resolver, Store(tmp / "state.json"), clock=clock)
+    assert [f["uri"] for f in restored.fallback] == ["subidy:playlist:9"]
+
+
+async def test_fallback_not_in_public_state(env):
+    party, *_ = env
+    party.add_fallback("spotify:playlist:p", "Ma playlist", 12)
+    assert "fallback" not in party.public_state()
+
+
+async def test_spotify_down_is_gone(env):
+    party, *_ = env
+    assert "spotify_down" not in party.public_state() and "spotify_down" not in party.snapshot()
+
+
+async def test_fallback_keeps_image(env):
+    party, *_ = env
+    party.add_fallback("spotify:playlist:p", "Ma playlist", 12, image="https://img/p.jpg")
+    assert party.host_state()["fallback"][0]["image"] == "https://img/p.jpg"
+    party.add_fallback("subidy:playlist:9", "Secours", 3)
+    assert party.host_state()["fallback"][1]["image"] is None
+
+
+async def test_add_by_uri(env):
+    party, fake, *_ = env
+    g = party.join("dev1", "Alice")
+    res = await party.add_uri("dev1", SP.uri)
+    assert res.ok and res.item.track.uri == YT_DQ.uri and res.balance == 2
+    assert (await party.add_uri("dev1", SP.uri)).error == "duplicate"
+    assert (await party.add_uri("dev1", "file:///etc/passwd")).error == "unsupported"
+    assert (await party.add_uri("dev1", "spotify:track:missing")).error == "not_found"
+    assert party.tokens.balance(g.id) == 2
+
+
+async def test_add_by_uri_checks_tokens_and_ban(env):
+    party, *_ = env
+    g = party.join("dev1", "Alice")
+    party.tokens.grant(g.id, -3)
+    assert (await party.add_uri("dev1", SP.uri)).error == "no_tokens"
+    party.ban(g.id, True)
+    assert (await party.add_uri("dev1", SP.uri)).error == "banned"
+
+
+async def test_theme_default_set_and_persist(env):
+    party, fake, clock, tmp = env
+    assert party.public_state()["theme"] == "neon"
+    assert party.set_theme("retro") is True
+    assert party.public_state()["theme"] == "retro"
+    assert party.set_theme("../evil") is False
+    assert party.public_state()["theme"] == "retro"
+    restored = Party.restore(party.snapshot(), party.resolver, party.store, clock)
+    assert restored.public_state()["theme"] == "retro"
+
+
+async def test_now_playing_since_for_the_screen_timer(env):
+    party, fake, clock, _ = env
+    from pauliste.models import QueueItem
+
+    item = QueueItem("i1", SP, None, clock())
+    party.set_now_playing(item)
+    started = party.public_state()["now_playing_since"]
+    assert started == clock()
+    clock.t += 30
+    party.set_now_playing(item)  # same item replayed after a Mopidy restart: timer kept
+    assert party.public_state()["now_playing_since"] == started
+    assert party.public_state()["server_time"] == clock()
+    party.set_now_playing(QueueItem("i2", SP2, None, clock()))
+    assert party.public_state()["now_playing_since"] == clock()
+    party.set_now_playing(None)
+    assert party.public_state()["now_playing_since"] is None
+
+
+async def test_player_connected_alerts_once(env):
+    party, *_ = env
+    assert party.player_connected is None
+    party.set_player_connected(False)
+    assert party.alerts == []
+    party.set_player_connected(True)
+    party.set_player_connected(False)
+    party.set_player_connected(False)
+    assert party.alerts == ["Aucun lecteur connecté — musique en pause"]
+    assert "player_connected" not in party.snapshot()
+
+
+async def test_fade_defaults_to_6_and_is_saved(env):
+    party, fake, clock, tmp = env
+    assert party.fade_s == 6 and party.host_state()["settings"]["fade_s"] == 6
+    party.set_fade(8)
+    restored = Party.restore(Store(tmp / "state.json").load(), party.resolver, Store(tmp / "state.json"), clock=clock)
+    assert restored.fade_s == 8
+    old = Store(tmp / "state.json").load()
+    del old["fade_s"]
+    assert Party.restore(old, party.resolver, Store(tmp / "state.json"), clock=clock).fade_s == 6
+
+
+async def test_fade_is_clamped(env):
+    party, *_ = env
+    party.set_fade(-3)
+    assert party.fade_s == 0
+    party.set_fade(40)
+    assert party.fade_s == 12

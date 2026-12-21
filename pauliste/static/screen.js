@@ -1,0 +1,245 @@
+"use strict";
+/* TV screen: theme engine.
+ *
+ * A theme registers with registerTheme(id, {html, css, draw, item, onState, pixel}).
+ *  - html: markup; fields are filled by data-f attributes:
+ *      title, artist, by, cover (background image), bg (background image), queue (list),
+ *      empty, time (elapsed m:ss), duration, progress (width %), marquee
+ *    An element with data-viz receives the canvas; otherwise it covers the screen.
+ *  - draw(ctx, w, h, viz, t): called every frame. viz = {levels, bass, energy, elapsed, duration, playing, dpr}
+ *  - item(q, i): markup of one queue entry (default: title — artist, guest).
+ *  - pixel: draw at 1/pixel resolution, scaled up without smoothing (retro look).
+ *  - overlay: draw the canvas above the page instead of behind it.
+ */
+
+const $ = (id) => document.getElementById(id);
+const THEMES = {};
+function registerTheme(id, theme) { THEMES[id] = theme; }
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function cssUrl(u) { return `url('${String(u).replace(/['\\\n]/g, encodeURIComponent)}')`; }
+function mmss(s) {
+  if (s == null || !isFinite(s) || s < 0) return "0:00";
+  s = Math.floor(s);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+const forcedTheme = new URLSearchParams(location.search).get("theme");
+let current = null;   // theme id
+let theme = null;
+let state = null;
+let clockOffset = 0;  // server clock - local clock (s)
+let sound = null;     // LaptopPlayer once this page plays the sound
+const soundDelay = () => (sound && sound.status === "playing" ? sound.delayS() : 0);
+
+// ---- spectrum data shared by all themes ------------------------------
+const viz = { levels: new Array(48).fill(0), target: new Array(48).fill(0), bass: 0, energy: 0,
+              elapsed: 0, duration: 0, playing: false, dpr: 1 };
+
+const canvas = $("viz");
+const ctx = canvas.getContext("2d");
+
+function resize() {
+  viz.dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const scale = theme && theme.pixel ? 1 / theme.pixel : viz.dpr;
+  canvas.width = Math.max(1, Math.round(canvas.clientWidth * scale));
+  canvas.height = Math.max(1, Math.round(canvas.clientHeight * scale));
+  canvas.style.imageRendering = theme && theme.pixel ? "pixelated" : "auto";
+}
+window.addEventListener("resize", resize);
+
+function frame(t) {
+  const heard = sound && sound.levels();
+  if (heard) viz.target = heard;
+  const n = viz.target.length;
+  if (viz.levels.length !== n) viz.levels = new Array(n).fill(0);
+  for (let i = 0; i < n; i++) viz.levels[i] += (viz.target[i] - viz.levels[i]) * 0.35;
+  const bass = (viz.levels[0] + viz.levels[1] + viz.levels[2] + viz.levels[3] + viz.levels[4] + viz.levels[5]) / 6;
+  viz.bass += (bass - viz.bass) * 0.25;
+  viz.energy = viz.levels.reduce((a, b) => a + b, 0) / n;
+  document.documentElement.style.setProperty("--pulse", viz.bass.toFixed(3));
+
+  if (state && state.now_playing && state.now_playing_since != null) {
+    viz.playing = true;
+    viz.elapsed = Math.max(0, Date.now() / 1000 + clockOffset - state.now_playing_since - soundDelay());
+    viz.duration = (state.now_playing.duration_ms || 0) / 1000;
+    if (viz.duration) viz.elapsed = Math.min(viz.elapsed, viz.duration);
+  } else {
+    viz.playing = false; viz.elapsed = 0; viz.duration = 0;
+  }
+  if (frame.lastTimer !== Math.floor(viz.elapsed)) { // timers: once a second is enough
+    frame.lastTimer = Math.floor(viz.elapsed);
+    document.querySelectorAll('[data-f="time"]').forEach((el) => { el.textContent = mmss(viz.elapsed); });
+    const pct = viz.duration ? (100 * viz.elapsed / viz.duration).toFixed(2) + "%" : "0%";
+    document.querySelectorAll('[data-f="progress"]').forEach((el) => { el.style.width = pct; });
+  }
+  if (theme && theme.draw) {
+    ctx.save();
+    theme.draw(ctx, canvas.width, canvas.height, viz, t);
+    ctx.restore();
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---- theme switching ---------------------------------------------------
+function applyTheme(id) {
+  if (!THEMES[id]) id = "neon";
+  if (id === current) return;
+  current = id;
+  theme = THEMES[id];
+  $("theme-style").textContent = theme.css || "";
+  document.body.className = "theme-" + id;
+  $("root").innerHTML = theme.html;
+  const slot = document.querySelector("[data-viz]");
+  (slot || document.body).appendChild(canvas);
+  canvas.style.zIndex = theme.overlay ? "2" : "";
+  if (theme.init) theme.init();
+  resize();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (state) render(state);
+}
+
+function fill(field, fn) { document.querySelectorAll(`[data-f="${field}"]`).forEach(fn); }
+
+function defaultItem(q) {
+  return `<li><span class="t"><b>${esc(q.title)}</b> — ${esc(q.artist)}</span><span class="who">${esc(q.guest_name || "")}</span></li>`;
+}
+
+function render(s) {
+  state = s;
+  applyTheme(forcedTheme || s.theme);
+  const t = s.now_playing;
+  const img = t && t.image ? cssUrl(t.image) : "";
+  fill("cover", (el) => { el.style.backgroundImage = img; el.classList.toggle("no-image", !img); });
+  fill("bg", (el) => { el.style.backgroundImage = img || "none"; });
+  fill("title", (el) => { el.textContent = t ? t.title : "Pauliste"; });
+  fill("artist", (el) => { el.textContent = t ? t.artist : ""; });
+  fill("by", (el) => { el.textContent = t ? (t.guest_name ? `ajouté par ${t.guest_name}` : "playlist de la soirée") : ""; });
+  fill("duration", (el) => { el.textContent = t && t.duration_ms ? mmss(t.duration_ms / 1000) : "0:00"; });
+  const max = theme.queueLength || 5;
+  const next = s.queue.slice(0, max);
+  fill("queue", (el) => { el.innerHTML = next.map((q, i) => (theme.item || defaultItem)(q, i)).join(""); });
+  fill("empty", (el) => { el.style.display = next.length ? "none" : ""; });
+  document.body.classList.toggle("playing", !!t);
+  frame.lastTimer = null;
+  if (theme.onState) theme.onState(s);
+}
+
+function startScreen() {
+  applyTheme(forcedTheme || "neon");
+  listenEvents();
+  listenSpectrum(true);
+  requestAnimationFrame(frame);
+  offerSound();
+}
+
+let spectrum = null;
+function listenSpectrum(on) { // the server's bars, when this page does not play the sound
+  if (!on && spectrum) { spectrum.close(); spectrum = null; }
+  if (!on || spectrum) return;
+  spectrum = new EventSource("/api/spectrum");
+  spectrum.onmessage = (e) => { viz.target = JSON.parse(e.data).map((v) => v / 100); };
+}
+let showAt = 0; // states are shown when their sound is heard, in order
+
+function listenEvents() {
+  const es = new EventSource("/api/events");
+  es.onmessage = (e) => {
+    const s = JSON.parse(e.data), now = performance.now();
+    if (s.server_time) clockOffset = s.server_time - Date.now() / 1000;
+    showAt = Math.max(showAt, now + soundDelay() * 1000);
+    if (showAt <= now + 5) render(s); else setTimeout(() => render(s), showAt - now);
+  };
+  es.onerror = () => {
+    // Server restarts: EventSource retries on its own; start again if it gave up.
+    // Never reload while playing: the sound would need a new click.
+    if (es.readyState === EventSource.CLOSED) setTimeout(() => (sound ? listenEvents() : location.reload()), 5000);
+  };
+}
+
+// ---- sound of the party on this laptop ----------------------------------
+const SOUND_TEXT = {
+  idle: ["Cet ordinateur joue la musique de la soirée ?", "🔊 Lancer le son"],
+  busy: ["Un autre appareil joue déjà le son.", "Prendre la main"],
+  replaced: ["Le son est passé sur un autre appareil.", "Reprendre le son"],
+  failed: ["Le son n'a pas pu démarrer.", "Réessayer"],
+};
+let soundMode = "idle";
+
+function askSound(mode, needPin) {
+  soundMode = mode;
+  [$("sound-text").textContent, $("sound-go").textContent] = SOUND_TEXT[mode];
+  $("sound-pin").hidden = !needPin;
+  $("sound-error").hidden = true;
+  $("sound").hidden = false;
+  $("sound-open").hidden = true;
+  document.body.classList.remove("quiet");
+}
+
+function onSoundStatus(status) {
+  $("offline").hidden = status !== "offline";
+  if (status === "playing") listenSpectrum(false);
+  if (status === "busy" || status === "replaced") { listenSpectrum(true); askSound(status, false); }
+  if (status === "unauthorized") askSound("idle", true); // the cookie is gone or the PIN has changed
+}
+
+async function startSound() {
+  const pin = $("sound-pin");
+  const fail = (text) => { $("sound-error").textContent = text; $("sound-error").hidden = false; };
+  const fullscreen = document.documentElement.requestFullscreen?.().catch(() => {}); // needs the click, so first
+  if (!pin.hidden) {
+    const r = await fetch("/api/player/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: pin.value }) }).catch(() => null);
+    if (!r || !r.ok) return fail(!r ? "Le serveur ne répond pas." : r.status === 429 ? "Trop d'essais, attends une minute." : "Mauvais PIN.");
+    pin.value = "";
+    pin.hidden = true;
+  }
+  try {
+    if (!sound) {
+      const { LaptopPlayer } = await import("/static/player.mjs");
+      sound = new LaptopPlayer({ onStatus: onSoundStatus });
+    }
+    $("sound").hidden = true;
+    await sound.start({ force: soundMode === "busy" || soundMode === "replaced" });
+    await fullscreen;
+    hideCursor();
+  } catch (e) {
+    console.error(e);
+    askSound("failed", false);
+  }
+}
+
+function hideCursor() {
+  document.body.classList.remove("quiet");
+  clearTimeout(hideCursor.t);
+  if (!$("sound").hidden) return;
+  // Screen only: moving the mouse shows a way back to the sound.
+  $("sound-open").hidden = !!sound && !["busy", "replaced", "unauthorized"].includes(sound.status);
+  hideCursor.t = setTimeout(() => { document.body.classList.add("quiet"); $("sound-open").hidden = true; }, 3000);
+}
+
+async function offerSound() {
+  const r = await fetch("/api/player/status").catch(() => null);
+  const status = r && r.ok ? await r.json() : { enabled: false };
+  if (!status.enabled) return;
+  $("sound").querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); startSound(); });
+  $("sound-no").addEventListener("click", () => { if (!sound) sessionStorage.setItem("screen-only", "1"); $("sound").hidden = true; hideCursor(); });
+  $("sound-open").addEventListener("click", () => { sessionStorage.removeItem("screen-only"); $("sound").hidden = false; $("sound-open").hidden = true; });
+  document.addEventListener("mousemove", hideCursor);
+  askSound("idle", !status.authorized);
+  if (sessionStorage.getItem("screen-only")) { $("sound").hidden = true; hideCursor(); }
+}
+
+// Helpers for themes
+function mirrored(values) { return values.slice().reverse().concat(values.slice(1)); }
+function bands(values, count) { // average neighbouring bands down to `count`
+  const out = [], step = values.length / count;
+  for (let i = 0; i < count; i++) {
+    let s = 0, k = 0;
+    for (let j = Math.floor(i * step); j < Math.floor((i + 1) * step); j++) { s += values[j]; k++; }
+    out.push(k ? s / k : 0);
+  }
+  return out;
+}
