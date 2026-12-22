@@ -16,7 +16,7 @@ from pauliste.fairqueue import FairQueue
 from pauliste.models import QueueItem, Track
 from pauliste.party import Party
 from pauliste.player import Player
-from pauliste.radio import (BACKLOG_FRAMES, BURST_FRAMES, MAX_LISTENERS, MP3_FRAME, Radio, RadioListener, icy_block,
+from pauliste.radio import (BACKLOG_FRAMES, BURST_FRAMES, FRAMES_PER_S, KEPT_FRAMES, KEPT_S, MAX_LISTENERS, MP3_FRAME, Radio, RadioListener, icy_block,
                             with_titles)
 from pauliste.resolve import Resolver
 from pauliste.store import Store
@@ -127,6 +127,75 @@ async def test_a_short_drop_is_not_an_absence(clock):
     radio.attach()
     state["on"] = False
     assert not radio.listening()
+
+
+# ---- pause, then go on where it was ------------------------------------------
+async def test_a_pause_loses_nothing_and_the_past_comes_in_real_time(clock):
+    radio, _ = make(clock)
+    other, me = radio.attach(), radio.attach()
+    await taken(me)
+    here = radio.head
+    radio.detach(me)
+    heard = b""
+    for _ in range(60):
+        clock.t += 1
+        radio.feed(sound(1))
+        heard += await taken(other) if len(other) < 200 else b""
+    back = radio.attach(here)
+    got = await taken(back)
+    assert len(got) == BURST_FRAMES * MP3_FRAME and heard[len(heard) - 60 * 42 * MP3_FRAME:].find(got[:4800]) >= 0
+    for _ in range(100):  # far behind, but it reads: not dropped, and still as late
+        clock.t += 1
+        radio.feed(sound(1))
+        await taken(other)
+        assert 38 <= len(await taken(back)) / MP3_FRAME <= 44
+    assert not back.closed and abs((radio.head - back.pos) / FRAMES_PER_S - 58) < 0.5
+
+
+async def test_alone_the_radio_waits_with_the_listener(clock):
+    radio, _ = make(clock)
+    me = radio.attach()
+    radio.feed(sound(1))
+    await taken(me)
+    radio.detach(me)
+    here = me.pos
+    radio.feed(sound(1))  # the player pauses the music a few seconds after
+    clock.t += 600
+    assert not radio.listening()
+    back = radio.attach(here)
+    assert back.pos == here and 40 <= len(back) <= 84
+    head = radio.head
+    clock.t += 1
+    radio.pad()  # what follows is now, not the ten minutes in between
+    assert 30 <= radio.head - head <= 44
+
+
+async def test_too_long_a_pause_starts_at_the_oldest_kept(clock):
+    radio, _ = make(clock)
+    radio.attach()
+    first = radio.head
+    for _ in range(KEPT_FRAMES + 500):
+        radio._frames[radio.head % KEPT_FRAMES] = (b"x" * MP3_FRAME, "")
+        radio.head += 1
+    assert radio.attach(first).pos == radio.oldest == radio.head - KEPT_FRAMES
+    assert radio.attach(radio.head + 999).pos == radio.head  # never in the future
+    assert radio.attach(-5).pos == radio.oldest
+
+
+async def test_the_past_is_forgotten_when_it_is_no_longer_useful(clock):
+    radio, state = make(clock)
+    radio.detach(radio.attach())
+    clock.t += KEPT_S + 1
+    head = radio.head
+    radio.feed(sound(1))
+    assert radio.head == head
+    task = asyncio.create_task(radio.run())
+    await asyncio.sleep(0.01)
+    task.cancel()
+    assert radio.oldest == radio.head and not any(radio._frames)
+    radio.attach()
+    radio.close_all()  # the host turned it off
+    assert radio.oldest == radio.head and radio.attach(0).pos == radio.head
 
 
 def unblock(data, metaint):
@@ -273,6 +342,13 @@ async def test_a_real_connection_hears_the_laptops_sound_and_leaves(env):
             assert "icy-metaint" not in r.headers
             radio.close_all()
             assert len(await r.aread()) >= 0
+        info = (await client.get("/api/radio")).json()
+        assert info["oldest"] <= info["live"] <= info["position"] == radio.head
+        assert (await vlc.get(base + url + "&from=x")).status_code == 422
+        async with vlc.stream("GET", f"{base}{url}&from={info['position'] - 10}") as r:
+            hub.feed(sound(0.5))
+            assert len(await anext(r.aiter_raw())) >= MP3_FRAME
+            assert radio._listeners[0].late
 
 
 # ---- the radio page -------------------------------------------------------

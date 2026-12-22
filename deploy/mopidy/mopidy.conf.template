@@ -26,6 +26,10 @@ musicapi_enabled = true
 musicapi_cookiefile = ${YOUTUBE_COOKIEFILE}
 playlist_max_videos = 200
 
+# Track pages only, for the playlists of a Gerbeur site (GERBEUR_URL)
+[bandcamp]
+enabled = true
+
 [subidy]
 enabled = ${SUBSONIC_ENABLED}
 url = ${SUBSONIC_URL}

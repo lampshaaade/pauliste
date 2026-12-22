@@ -80,7 +80,7 @@ def parse_link(text: str, subsonic_url: str | None = None) -> LinkRef | None:
     return LinkRef("unknown", "", url)
 
 
-_MOPIDY_PLAYLIST = re.compile(r"^(spotify|youtube|yt|subidy|subsonic|m3u):(playlist|album):\S+$")
+_MOPIDY_PLAYLIST = re.compile(r"^(spotify|youtube|yt|subidy|subsonic|m3u|gerbeur):(playlist|album):\S+$")
 
 
 def parse_playlist(text: str) -> str | None:

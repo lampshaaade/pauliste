@@ -18,8 +18,9 @@ import time
 from dataclasses import replace
 from typing import Callable
 
+from .gerbeur import TRACK_PREFIX
 from .i18n import tr
-from .models import QueueItem
+from .models import QueueItem, Track
 from .mopidy import MopidyError, MopidyLoadError
 from .party import Party, _duplicate
 from .refusals import FINAL, REASONS, Refusals
@@ -63,6 +64,7 @@ class Player:
         self.mopidy = mopidy
         self.library = mopidy  # where fallback tracks are looked up (any reachable deck with two)
         self.resolver = resolver
+        self.site = None  # a Gerbeur site, when one is configured
         self.fallback_uris = list(fallback_uris)
         self.clock = clock
         self.rng = rng or random.Random()
@@ -379,6 +381,10 @@ class Player:
         """The host's playlists (host page) win over the FALLBACK_URIS setting."""
         return [f["uri"] for f in self.party.fallback] or self.fallback_uris
 
+    def source_of(self, playlist: str):
+        """Who knows this playlist: the Gerbeur site, or Mopidy."""
+        return self.site if self.site is not None and self.site.owns(playlist) else self.library
+
     def _check_fallback_version(self) -> None:
         if self._fallback_version != self.party.fallback_version:
             self._fallback_version = self.party.fallback_version
@@ -394,11 +400,11 @@ class Player:
             names = {f["uri"]: f.get("name") for f in self.party.fallback}
             while self._fallback:
                 uri, playlist = self._fallback.pop(0)
-                track = await self.library.lookup(uri)
+                track = await self._lookup_fallback(uri)
                 if track:
                     if not track.image and images.get(playlist):
                         track = replace(track, image=images[playlist])  # the playlist's cover
-                    if track.source == "spotify":
+                    if track.source in ("spotify", "web"):
                         try:
                             track = await self.resolver.to_youtube(track)
                         except ResolveError:
@@ -412,11 +418,17 @@ class Player:
                 return None
         return None
 
+    async def _lookup_fallback(self, uri: str) -> Track | None:
+        track = None if uri.startswith(TRACK_PREFIX) else await self.library.lookup(uri)
+        if self.site is None:
+            return track
+        return self.site.dress(track) if track else self.site.named(uri)
+
     async def _load_fallback(self) -> None:
         uris: list[tuple[str, str]] = []
         for source in self._fallback_sources():
             try:
-                uris.extend((u, source) for u in await self.library.expand(source))
+                uris.extend((u, source) for u in await self.source_of(source).expand(source))
             except MopidyError:
                 log.warning("fallback %s unavailable", source)
         self.rng.shuffle(uris)

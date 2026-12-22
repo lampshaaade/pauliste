@@ -31,6 +31,7 @@
       body { background: #14101f; }
       #bg { position: fixed; inset: -10%; background: center/cover; transition: background-image 1s;
         filter: blur(60px) brightness(calc(.33 + var(--pulse, 0) * .07)); }
+      .wave { position: absolute; inset: 0; } /* above the cover's blur, which would hide it */
       .wrap { position: relative; display: grid; grid-template-columns: 1.2fr 1fr; gap: 4vw; height: 100%; padding: 5vh 5vw 24vh; }
       .now { display: flex; flex-direction: column; justify-content: center; }
       .cover { width: 34vh; height: 34vh; border-radius: 2vh; background: #0a0810 url(/static/icon-512.png) center/cover;
@@ -59,6 +60,7 @@
       li .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .empty { font-size: 3.9vw; }`,
     html: `
       <div id="bg" data-f="bg"></div>
+      <div class="wave" data-viz></div>
       <div class="wrap">
         <div class="now">
           <div class="cover" data-f="cover"></div>

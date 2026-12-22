@@ -37,6 +37,11 @@
     #tuner a, #tuner p { margin: 0; font: 400 .95rem/1.3 system-ui, sans-serif; color: rgba(255, 255, 255, .8); text-shadow: 0 1px 4px #000; }
     #tuner a.pill { white-space: nowrap; display: flex; align-items: center; min-height: 3.2rem; padding: 0 1.4rem; border-radius: 1.6rem; color: #fff;
       font-weight: 600; text-decoration: none; background: rgba(25, 25, 27, .85); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+    #tuner #tuner-live { background: #ffd84d; color: #141415; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    #tuner-volume { display: flex; align-items: center; gap: .6rem; min-height: 3.2rem; padding: 0 1.2rem 0 1rem; border-radius: 1.6rem;
+      background: rgba(25, 25, 27, .85); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+    #tuner-volume svg { width: 1.3rem; height: 1.3rem; flex: none; }
+    #tuner-volume input { width: 7rem; min-width: 0; height: 2.4rem; margin: 0; accent-color: #fff; cursor: pointer; }
     body.quiet #tuner { opacity: 0; }
     /* No QR code for listeners: they do not add tracks. On a phone nobody can scan its own screen. */
     body[data-radio] .join, body[data-radio] .card, body[data-radio] .empty { display: none; }
@@ -47,6 +52,10 @@
         padding: 0 .8rem env(safe-area-inset-bottom); background: rgba(10, 10, 12, .72); }
       #tuner button { padding: 0 1.4rem; } #tuner a.pill { padding: 0 1.1rem; }
       body.quiet #tuner { opacity: 1; }
+      #tuner.listening #tuner-m3u { display: none; }
+      #tuner-volume { flex: 0 1 8.5rem; min-width: 0; padding: 0 .9rem 0 .7rem; gap: .4rem; } #tuner-volume input { width: 100%; }
+      #tuner.late { gap: .5rem; } #tuner.late button, #tuner.late a.pill { padding: 0 .9rem; font-size: .95rem; }
+      #tuner.late #tuner-volume { display: none; } /* no room for both: the phone has its volume buttons */
       .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
       [data-f="queue"] li:nth-child(n+4) { display: none; }
     }
@@ -54,7 +63,7 @@
       body.theme-pauliste #tuner, body.theme-minimal #tuner { top: 1.6rem; bottom: auto; }
     }
     @media (min-aspect-ratio: 1/1) and (max-height: 500px) {
-      #tuner { right: 1.2rem; bottom: .8rem; } #tuner button, #tuner a.pill { min-height: 2.6rem; padding: 0 1.1rem; font-size: .9rem; }
+      #tuner { right: 1.2rem; bottom: .8rem; } #tuner button, #tuner a.pill, #tuner-volume { min-height: 2.6rem; padding: 0 1.1rem; font-size: .9rem; }
     }
     @media (max-aspect-ratio: 1/1) and (max-height: 740px) { [data-f="queue"] li:nth-child(n+3) { display: none; } }
     [hidden] { display: none !important; }
@@ -81,8 +90,13 @@
 <button id="sound-open" type="button" title="Jouer le son sur cet appareil" aria-label="Jouer le son sur cet appareil" hidden>🔊</button>
 <div id="tuner" hidden>
   <button id="tuner-go" type="button">Écouter</button>
+  <button id="tuner-live" type="button" hidden><span id="tuner-back">Revenir au direct</span> <span id="tuner-late"></span></button>
   <p id="tuner-text" role="status" hidden></p>
   <a id="tuner-add" class="pill" target="_blank" rel="noopener">Ajouter un titre</a>
+  <label id="tuner-volume" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9zM16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <input id="tuner-level" type="range" min="0" max="1" step="0.02" aria-label="Volume">
+  </label>
   <a id="tuner-m3u">M3U</a>
 </div>
 <script src="/i18n.js"></script>

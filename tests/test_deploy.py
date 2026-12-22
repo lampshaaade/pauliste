@@ -332,3 +332,18 @@ def test_compose_pulls_the_images_the_workflow_publishes():
     for name in ("pauliste-app", "pauliste-mopidy"):
         assert f"image: ghcr.io/lampshaaade/{name}:latest" in compose
         assert f"- image: {name}\n" in workflow
+
+
+def test_covers_never_hide_the_bars():
+    """The blurred cover fills the screen: the theme must give the canvas a place above it."""
+    for f in (ROOT / "pauliste/static/themes").glob("*.js"):
+        text = f.read_text(encoding="utf-8")
+        if 'data-f="bg"' in text:
+            assert "data-viz" in text or "overlay: true" in text, f.name
+
+
+def test_image_has_the_bandcamp_module(tmp_path):
+    dockerfile = (MOPIDY / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY bandcamp /tmp/bandcamp" in dockerfile and "pauliste_bandcamp.backend" in dockerfile
+    _, text, _ = run(tmp_path)
+    assert "[bandcamp]\nenabled = true" in text

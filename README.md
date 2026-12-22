@@ -62,6 +62,7 @@ The app speaks English and French: set `UI_LANG: en` in `compose.yml` (French is
 | Spotify | yes | yes | yes | played from YouTube |
 | Deezer | no | yes | no | played from YouTube |
 | Subsonic, Navidrome, gonic | yes | share links | yes | your server |
+| A Gerbeur site (`GERBEUR_URL`) | no | no | yes | YouTube and Bandcamp |
 
 Spotify no longer provides sound to third-party players, so Pauliste finds the same track on YouTube. Spotify and
 Subsonic are optional, and YouTube works without an account. Tracks without a cover get one from your Subsonic
@@ -130,6 +131,7 @@ To try it on one machine without HTTPS, set `PUBLIC_URL=http://localhost:8000` a
 | `RADIO_OPEN` | `compose.yml` | 0 | `1`: the radio's address is enough to listen, without the invitation link. Anyone who finds it can then keep the music playing. |
 | `AUDIO_BUFFER_S` | `pauliste.env` | 1.5 | Sound kept ahead on the laptop, in seconds. More means fewer dropouts and more delay. |
 | `FALLBACK_URIS` | `pauliste.env` | empty | Backup playlists at startup. Easier to choose on `/host`. |
+| `GERBEUR_URL` | `pauliste.env` | empty | Address of a Gerbeur site, where people share links to music: its public playlists can be backup playlists. YouTube and Bandcamp tracks play directly, others are looked up on YouTube. |
 | `SUBSONIC_URL`, `SUBSONIC_USER`, `SUBSONIC_PASSWORD` | **both** | empty | Subsonic, Navidrome or gonic server. `mopidy.env` for the music, `pauliste.env` for covers, share links and warnings. |
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | `mopidy.env` | empty | Mopidy-Spotify credentials ([get them here](https://mopidy.com/ext/spotify/#authentication)). |
 | `YOUTUBE_CACHE_MB` | `mopidy.env` | 250 | YouTube cache per player, in MB (0 = no limit). The oldest downloads go first; the last 7 hours are always kept. |
@@ -162,6 +164,9 @@ Turn it on at the bottom of `/host` to hear the party in several places at once,
 It is an MP3 stream at 160 kbit/s, a few seconds behind the laptop. The link holds a key that only allows listening;
 changing `PARTY_CODE` cancels it. While the radio is on, the music plays as long as someone listens, even without the
 laptop; it is off by default. Keep it among friends: a public radio needs broadcasting rights.
+
+The radio page has a Pause button and a volume slider. After a pause, it goes on where it was (the server keeps the last
+30 minutes, about 40 MB of memory) and a button takes you back to the live.
 
 ### Exporting playlists
 

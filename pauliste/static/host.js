@@ -2,7 +2,8 @@
 
 const $ = (id) => document.getElementById(id);
 let state = null;
-const SRC = { spotify: "Spotify", youtube: "YouTube", subidy: "Subsonic", subsonic: "Subsonic" };
+const SRC = { spotify: "Spotify", youtube: "YouTube", subidy: "Subsonic", subsonic: "Subsonic", bandcamp: "Bandcamp", gerbeur: "Gerbeur", m3u: "M3U" };
+const sourceOf = (uri) => SRC[uri.split(":")[0]] || uri.split(":")[0];
 let volumeTimer = null;
 let fadeTimer = null;
 // The track the laptop plays now: it plays a few seconds after the server.
@@ -196,7 +197,7 @@ function render(s) {
   const fb = s.fallback || [];
   $("fallback").innerHTML = fb.map((f) => `<tr>
       <td class="cov"><div class="cover sm" style="${f.image ? `background-image:url('${esc(f.image)}')` : ""}"></div></td>
-      <td><span class="item"><span class="t">${esc(f.name)}</span><span class="a">${esc(SRC[f.uri.split(":")[0]] || f.uri.split(":")[0])} · ${trn(f.count, "{n} titre", "{n} titres")}</span></span></td>
+      <td><span class="item"><span class="t">${esc(f.name)}</span><span class="a">${esc(sourceOf(f.uri))} · ${trn(f.count, "{n} titre", "{n} titres")}</span></span></td>
       <td class="end"><button class="secondary icon" data-fallback-remove="${esc(f.uri)}" title="${tr("Retirer")}" aria-label="${esc(tr("Retirer {title}", { title: f.name }))}">${ICON("x")}</button></td>
     </tr>`).join("");
   $("fallback-empty").classList.toggle("hidden", fb.length > 0);
@@ -339,6 +340,7 @@ $("normalize").addEventListener("click", () => {
 const FALLBACK_ERRORS = {
   bad_playlist: tr("Ce n'est pas un lien de playlist (Spotify, YouTube) ni une playlist connue."),
   empty_playlist: tr("Playlist vide ou introuvable."),
+  site_unavailable: tr("Le site de playlists ne répond pas, réessaie dans une minute."),
   unavailable: tr("Le lecteur ne répond pas, réessaie."),
 };
 
@@ -353,10 +355,32 @@ async function addFallback(text) {
 async function loadPlaylists() {
   const { status, data } = await api("/api/host/playlists");
   if (status !== 200) return;
-  const sel = $("fallback-select");
-  sel.innerHTML = `<option value="">${data.length ? tr("Mes playlists") : tr("Aucune playlist trouvée dans Mopidy")}</option>` +
-    data.map((p) => `<option value="${esc(p.uri)}">${esc(p.name)} (${esc(p.uri.split(":")[0])})</option>`).join("");
+  playlists = data;
+  showPlaylists();
 }
+
+let playlists = [];
+let playlistSource = ""; // "" = all of them
+function showPlaylists() {
+  const sources = [...new Set(playlists.map((p) => sourceOf(p.uri)))].sort();
+  if (!sources.includes(playlistSource)) playlistSource = "";
+  const bar = $("fallback-sources");
+  bar.classList.toggle("hidden", sources.length < 2);
+  bar.innerHTML = ["", ...sources].map((s) => `<button type="button" data-source="${esc(s)}" aria-pressed="${s === playlistSource}">${s ? esc(s) : tr("Tout")}</button>`).join("");
+  const shown = playlists.filter((p) => !playlistSource || sourceOf(p.uri) === playlistSource);
+  const sel = $("fallback-select"), chosen = sel.value;
+  sel.innerHTML = `<option value="">${playlists.length ? tr("Mes playlists") : tr("Aucune playlist trouvée dans Mopidy")}${shown.length ? ` (${shown.length})` : ""}</option>` +
+    shown.map((p) => `<option value="${esc(p.uri)}">${esc(p.name)}${playlistSource ? "" : ` (${esc(sourceOf(p.uri))})`}</option>`).join("");
+  if (shown.some((p) => p.uri === chosen)) sel.value = chosen;
+}
+
+$("fallback-sources").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-source]");
+  if (!b) return;
+  playlistSource = b.dataset.source;
+  showPlaylists();
+  $("fallback-sources").querySelector('[aria-pressed="true"]').focus(); // the buttons were redrawn
+});
 
 $("fallback-pick").addEventListener("submit", (e) => {
   e.preventDefault();

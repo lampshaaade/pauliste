@@ -35,6 +35,7 @@ let theme = null;
 let state = null;
 let clockOffset = 0;  // server clock - local clock (s)
 let sound = null;     // LaptopPlayer, or RadioPlayer, once this page plays the sound
+const frozen = () => onRadio() && sound.frozen; // paused: the page waits with the sound
 const soundDelay = () => (sound && sound.status === "playing" ? sound.delayS() : 0);
 
 // ---- spectrum data shared by all themes ------------------------------
@@ -56,6 +57,8 @@ window.addEventListener("resize", resize);
 function frame(t) {
   const heard = sound && sound.levels(theme && theme.bands);
   if (heard) viz.target = heard;
+  showDue();
+  if (frozen()) viz.target = viz.target.map(() => 0);
   const n = viz.target.length;
   if (viz.levels.length !== n) viz.levels = new Array(n).fill(0);
   for (let i = 0; i < n; i++) viz.levels[i] += (viz.target[i] - viz.levels[i]) * 0.35;
@@ -64,7 +67,9 @@ function frame(t) {
   viz.energy = viz.levels.reduce((a, b) => a + b, 0) / n;
   document.documentElement.style.setProperty("--pulse", viz.bass.toFixed(3));
 
-  if (state && state.now_playing && state.now_playing_since != null) {
+  if (frozen()) {
+    viz.playing = false; // the time stays where it was
+  } else if (state && state.now_playing && state.now_playing_since != null) {
     viz.playing = true;
     viz.elapsed = state.paused_at != null // paused by the host: the laptop ends its buffer on that point
       ? Math.max(0, state.paused_at - state.now_playing_since)
@@ -145,29 +150,51 @@ function startScreen() {
   listenEvents();
   listenSpectrum(true);
   requestAnimationFrame(frame);
+  setInterval(() => { showDue(); if (RADIO) renderLive(); }, 500); // hidden page: no frames, but the lock screen follows
   if (RADIO) offerRadio(); else offerSound();
 }
 
 let spectrum = null;
 function listenSpectrum(on) { // the server's bars, when this page does not play the sound
-  if (!on && spectrum) { spectrum.close(); spectrum = null; }
+  if (!on) { clearTimeout(listenSpectrum.retry); spectrum?.close(); spectrum = null; }
   if (!on || spectrum) return;
-  spectrum = new EventSource("/api/spectrum");
-  spectrum.onmessage = (e) => {
-    const show = () => { viz.target = JSON.parse(e.data).map((v) => v / 100); };
-    const wait = soundDelay(); // a phone plays the radio late, without bars of its own
-    if (wait > 0.05) setTimeout(show, wait * 1000); else show();
+  const es = spectrum = new EventSource("/api/spectrum");
+  es.onerror = () => { // the proxy answered while the server restarted: EventSource gives up for good
+    if (es.readyState !== EventSource.CLOSED || spectrum !== es) return;
+    viz.target = viz.target.map(() => 0);
+    spectrum = null;
+    clearTimeout(listenSpectrum.retry);
+    listenSpectrum.retry = setTimeout(() => listenSpectrum(true), 5000);
+  };
+  spectrum.onmessage = (e) => { // a phone plays the radio late, without bars of its own
+    coming.bars.push({ at: performance.now(), value: Uint8Array.from(JSON.parse(e.data)) });
+    if (coming.bars.length > BARS_KEPT) coming.bars.shift();
   };
 }
-let showAt = 0; // states are shown when their sound is heard, in order
+
+// What the server says is shown when its sound is heard: seconds later, or minutes after a pause.
+const BARS_KEPT = 30 * 60 * 25;
+const coming = { states: [], bars: [] };
+function due(list) { // the latest one whose time has come; those before it are dropped
+  const now = performance.now() - soundDelay() * 1000 + 5;
+  let n = 0;
+  while (n < list.length && list[n].at <= now) n++;
+  return n ? list.splice(0, n)[n - 1].value : null;
+}
+function showDue() {
+  if (frozen()) return;
+  const s = due(coming.states), bars = due(coming.bars);
+  if (s) render(s);
+  if (bars && spectrum) viz.target = Array.from(bars, (v) => v / 100);
+}
 
 function listenEvents() {
   const es = new EventSource("/api/events");
   es.onmessage = (e) => {
-    const s = JSON.parse(e.data), now = performance.now();
+    const s = JSON.parse(e.data);
     if (s.server_time) clockOffset = s.server_time - Date.now() / 1000;
-    showAt = Math.max(showAt, now + soundDelay() * 1000);
-    if (showAt <= now + 5) render(s); else setTimeout(() => render(s), showAt - now);
+    coming.states.push({ at: performance.now(), value: s });
+    showDue();
   };
   es.onerror = () => {
     // Server restarts: EventSource retries on its own; start again if it gave up.
@@ -224,10 +251,28 @@ function renderTuner(problem = "") {
   $("tuner-go").hidden = $("tuner-m3u").hidden = !on;
   $("tuner-add").hidden = !state || state.closed || !$("tuner-add").href; // tracks can wait for the radio
   const playing = onRadio() && sound.status !== "paused";
-  $("tuner-go").textContent = playing ? tr("Arrêter") : tr("Écouter");
+  $("tuner-go").textContent = playing ? tr("Pause") : onRadio() ? tr("Reprendre") : tr("Écouter");
+  $("tuner").classList.toggle("listening", onRadio());
+  $("tuner-volume").hidden = !onRadio() || !volumeWorks;
+  renderLive();
   $("tuner-go").classList.toggle("on", playing);
   $("tuner-text").textContent = on ? problem : tr("La radio est éteinte pour l'instant");
   $("tuner-text").hidden = on && !problem;
+}
+
+function renderLive() { // the way back to the live, after a pause
+  const paused = onRadio() && sound.status === "paused" && sound.from != null;
+  $("tuner-live").hidden = !paused && !(onRadio() && sound.shifted);
+  $("tuner").classList.toggle("late", !$("tuner-live").hidden);
+  $("tuner-back").textContent = matchMedia("(max-aspect-ratio: 1/1)").matches ? tr("Direct") : tr("Revenir au direct");
+  $("tuner-live").setAttribute("aria-label", tr("Revenir au direct"));
+  $("tuner-late").textContent = paused || $("tuner-live").hidden ? "" : `−${mmss(sound.delayS())}`;
+}
+
+let volumeWorks = false;
+function savedVolume() {
+  const v = parseFloat(localStorage.getItem("radio-volume"));
+  return v >= 0 && v <= 1 ? v : 1;
 }
 
 function lockScreen(t) { // title, cover and stop button on a phone's lock screen
@@ -244,8 +289,14 @@ function offerRadio() {
     if (state) lockScreen(state.now_playing);
   };
   // Paused, not stopped: a phone's lock screen keeps its play button.
-  const pause = () => { if (onRadio()) { sound.pause(); listenSpectrum(true); hideCursor(); } };
+  const pause = () => { if (onRadio()) { sound.pause(); hideCursor(); } };
   $("tuner-go").addEventListener("click", () => (onRadio() && sound.status !== "paused" ? pause() : play()));
+  $("tuner-live").addEventListener("click", () => { if (onRadio()) sound.live(); });
+  $("tuner-level").value = savedVolume();
+  $("tuner-level").addEventListener("input", (e) => {
+    localStorage.setItem("radio-volume", e.target.value);
+    if (onRadio()) sound.setVolume(Number(e.target.value));
+  });
   fetch("/api/radio").then((r) => r.json()).then((r) => { $("tuner-m3u").href = r.m3u; $("tuner-add").href = r.add; renderTuner(); }).catch(() => {});
   document.addEventListener("mousemove", hideCursor);
   if ("mediaSession" in navigator) {
@@ -257,7 +308,9 @@ function offerRadio() {
 async function toggleRadio() {
   if (onRadio()) { stopRadio(); askSound("idle", !pinKnown); return; }
   try {
-    const player = new (await import("/static/radio.mjs")).RadioPlayer({ onStatus: onSoundStatus });
+    const radio = await import("/static/radio.mjs");
+    const player = new radio.RadioPlayer({ onStatus: onSoundStatus });
+    if (RADIO) { volumeWorks = radio.volumeWorks(); player.setVolume(savedVolume()); }
     if (sound) sound.onStatus = () => {}; // the laptop's player, replaced by another device
     sound = player;
     $("sound").hidden = true;

@@ -17,13 +17,14 @@ from urllib.parse import quote, unquote, urlencode, urlsplit
 
 import anyio
 import segno
-from fastapi import Body, Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import i18n
 from .art import ArtFinder, art_url
 from .exports import YouTubeMatcher, ids_key, known_ids, link_of, local_time, playlist_links, to_csv, to_text
+from .gerbeur import Gerbeur, GerbeurError
 from .health import Health
 from .audio import AudioHub, Listener
 from .config import Settings
@@ -665,7 +666,8 @@ def create_app(
     @app.get("/api/radio")
     async def radio_info():
         return {"on": radio is not None and radio.on(), "url": radio_url("radio.mp3"), "m3u": radio_url("pauliste.m3u"),
-                "burst_s": BURST_S, "add": f"{settings.public_url}/"}  # asks for the party code, unless already given
+                "burst_s": BURST_S, **({"position": radio.head, "live": radio.live_start(), "oldest": radio.oldest} if radio else {}),
+                "add": f"{settings.public_url}/"}  # asks for the party code, unless already given
 
     @app.api_route("/pauliste.m3u", methods=["GET", "HEAD"])
     @app.api_route("/radio.m3u", methods=["GET", "HEAD"])
@@ -675,13 +677,13 @@ def create_app(
             "Content-Disposition": 'attachment; filename="pauliste.m3u"', "Cache-Control": "no-store"})
 
     @app.api_route("/radio.mp3", methods=["GET", "HEAD"])
-    async def radio_stream(request: Request, key: str = ""):
+    async def radio_stream(request: Request, key: str = "", start: int | None = Query(None, alias="from")):
         refused = radio_refused(key)
         if refused:
             return refused
         if request.method == "HEAD":
             return Response(media_type="audio/mpeg", headers=HEADERS)
-        listener = radio.attach()
+        listener = radio.attach(start)
         if listener is None:  # off or full: players may try again later
             return Response(status_code=503, headers={"Retry-After": "30"})
         return RadioResponse(radio, listener, titles=request.headers.get("icy-metadata") == "1")
@@ -798,26 +800,35 @@ def create_app(
 
     @app.get("/api/host/playlists", dependencies=[host])
     async def host_playlists():
-        try:
-            return await player.mopidy.list_playlists()
-        except Exception:
-            return []
+        found = []
+        for source in filter(None, (player.mopidy, player.site)):
+            try:
+                found += await source.list_playlists()
+            except Exception:
+                log.info("playlists unavailable", exc_info=True)
+        return found
 
     @app.post("/api/host/fallback", dependencies=[host])
     async def host_fallback_add(body: dict = Body(...)):
-        uri = parse_playlist(str(body.get("text", "")))
-        if uri is None:
-            return JSONResponse({"error": "bad_playlist"}, status_code=400)
+        text = str(body.get("text", ""))
+        uri = parse_playlist(text)
         try:
-            tracks = await player.mopidy.expand(uri)
-            name = await player.mopidy.playlist_name(uri) if tracks else None
+            if uri is None and player.site:
+                uri = await player.site.find(text)
+            if uri is None or (uri.startswith("gerbeur:") and not player.site):
+                return JSONResponse({"error": "bad_playlist"}, status_code=400)
+            source = player.site if player.site and player.site.owns(uri) else player.mopidy
+            tracks = await source.expand(uri)
+            name = await source.playlist_name(uri) if tracks else None
+        except GerbeurError:
+            return JSONResponse({"error": "site_unavailable"}, status_code=503)
         except MopidyError:
             return JSONResponse({"error": "unavailable"}, status_code=503)
         if not tracks:
             return JSONResponse({"error": "empty_playlist"}, status_code=400)
         name = name or uri
         try:
-            image = await player.mopidy.image(uri)
+            image = await source.image(uri)
         except MopidyError:
             image = None
         party.add_fallback(uri, name, len(tracks), image)
@@ -975,4 +986,6 @@ def main() -> FastAPI:
     analyzer = Analyzer()
     radio = build_radio(party, hub) if hub else None
     player, mixer = build_player(settings, party, mopidy, resolver, http, hub, analyzer, radio)
+    if settings.gerbeur_url:
+        player.site = Gerbeur(settings.gerbeur_url, http)
     return create_app(settings, party, player, hub=hub, analyzer=analyzer, mixer=mixer, radio=radio)

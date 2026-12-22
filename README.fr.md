@@ -62,6 +62,7 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
 | Spotify | oui | oui | oui | joué depuis YouTube |
 | Deezer | non | oui | non | joué depuis YouTube |
 | Subsonic, Navidrome, gonic | oui | liens de partage | oui | votre serveur |
+| Un site Gerbeur (`GERBEUR_URL`) | non | non | oui | YouTube et Bandcamp |
 
 Spotify ne fournit plus le son aux lecteurs tiers : Pauliste retrouve le même titre sur YouTube. Spotify et Subsonic
 sont facultatifs, YouTube marche sans compte. Pour un titre sans pochette, Pauliste la demande à votre serveur
@@ -131,6 +132,7 @@ dans `pauliste.env`.
 | `RADIO_OPEN` | `compose.yml` | 0 | `1` : l'adresse de la radio suffit pour écouter, sans lien d'invitation. Toute personne qui la trouve peut alors faire jouer la musique. |
 | `AUDIO_BUFFER_S` | `pauliste.env` | 1.5 | Réserve de son sur le laptop, en secondes. Plus = moins de coupures, plus de retard. |
 | `FALLBACK_URIS` | `pauliste.env` | vide | Playlists de secours au démarrage. Plus simple : les choisir sur `/host`. |
+| `GERBEUR_URL` | `pauliste.env` | vide | Adresse d'un site Gerbeur, où l'on partage des liens musicaux : ses playlists publiques peuvent servir de playlists de secours. Les titres YouTube et Bandcamp sont joués directement, les autres cherchés sur YouTube. |
 | `SUBSONIC_URL`, `SUBSONIC_USER`, `SUBSONIC_PASSWORD` | **les deux** | vide | Serveur Subsonic, Navidrome ou gonic. `mopidy.env` pour la musique, `pauliste.env` pour les pochettes, les liens de partage et les avertissements. |
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | `mopidy.env` | vide | Identifiants Mopidy-Spotify ([à obtenir ici](https://mopidy.com/ext/spotify/#authentication)). |
 | `YOUTUBE_CACHE_MB` | `mopidy.env` | 250 | Cache YouTube par lecteur, en Mo (0 = sans limite). Les plus anciens téléchargements partent en premier ; ceux des 7 dernières heures restent. |
@@ -164,6 +166,9 @@ Allumez-la en bas de `/host` pour écouter la soirée sur plusieurs postes à la
 C'est un flux MP3 à 160 kbit/s, quelques secondes derrière le laptop. Le lien contient une clé qui permet seulement
 d'écouter ; changer `PARTY_CODE` l'annule. Radio allumée, la musique joue tant que quelqu'un écoute, même sans le
 laptop ; elle est éteinte par défaut. À garder entre amis : une radio publique demande des droits de diffusion.
+
+La page radio a un bouton Pause et un réglage du volume. Après une pause, l'écoute reprend au même endroit (le serveur
+garde les 30 dernières minutes, environ 40 Mo de mémoire) et un bouton ramène au direct.
 
 ### Exporter les playlists
 

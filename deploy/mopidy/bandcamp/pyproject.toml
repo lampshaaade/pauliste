@@ -1,0 +1,16 @@
+[project]
+name = "Pauliste-Bandcamp"
+version = "1.0.0"
+description = "Plays Bandcamp track pages in Mopidy, for Pauliste's backup playlists"
+requires-python = ">=3.12"
+dependencies = []  # Mopidy 4 and httpx are already in the image
+
+[project.entry-points."mopidy.ext"]
+bandcamp = "pauliste_bandcamp:Extension"
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["pauliste_bandcamp"]

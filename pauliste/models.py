@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Literal
 
-Source = Literal["spotify", "youtube", "subsonic"]
+Source = Literal["spotify", "youtube", "subsonic", "bandcamp", "web"]  # web: known by its name only
 
 
 @dataclass(frozen=True)

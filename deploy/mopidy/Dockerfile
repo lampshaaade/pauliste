@@ -22,13 +22,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed --no-deps "certifi>=2026.10.19" \
     && pip3 install --no-cache-dir --break-system-packages \
         "Mopidy-YouTube==4.0.4" "Mopidy-Subidy==1.1.0" "yt-dlp[default]==2026.12.12" ytmusicapi
+COPY bandcamp /tmp/bandcamp
+RUN pip3 install --no-cache-dir --break-system-packages --no-deps --no-build-isolation /tmp/bandcamp && rm -r /tmp/bandcamp
 COPY patch_subidy.py /tmp/patch_subidy.py
 RUN python3 /tmp/patch_subidy.py "$(python3 -c 'import mopidy_subidy.subsonic_api as m; print(m.__file__)')" \
     && rm /tmp/patch_subidy.py
 COPY patch_spotify.py /tmp/patch_spotify.py
 RUN python3 /tmp/patch_spotify.py "$(python3 -c 'import mopidy_spotify.web as m; print(m.__file__)')" \
     && rm /tmp/patch_spotify.py
-RUN python3 -c "import mopidy_spotify.backend, mopidy_youtube.backend, mopidy_youtube.apis.youtube_music, mopidy_subidy.backend" \
+RUN python3 -c "import mopidy_spotify.backend, mopidy_youtube.backend, mopidy_youtube.apis.youtube_music, mopidy_subidy.backend, pauliste_bandcamp.backend" \
+    && python3 -c "from importlib.metadata import entry_points as e; assert 'bandcamp' in e(group='mopidy.ext').names" \
     && python3 -c "from mopidy_subidy.subsonic_api import SubsonicApi as S; S.raw_song_to_track(None, {'id': '1', 'title': 't'})" \
     && gst-inspect-1.0 spotifyaudiosrc > /dev/null && gst-inspect-1.0 tcpserversink > /dev/null
 COPY mopidy.conf.template /etc/mopidy/mopidy.conf.template

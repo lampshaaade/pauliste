@@ -1,6 +1,6 @@
 """Volume levelling: one gain per track, from its loudness measured ahead of time.
 
-Each Mopidy deck measures the YouTube tracks it has downloaded (deploy/mopidy/loudness.py, EBU R128)
+Each Mopidy deck measures the YouTube and Bandcamp tracks it has downloaded (deploy/mopidy/loudness.py, EBU R128)
 and writes <status dir>/loudness/<video id>.json. Before a track starts, its gain brings it to
 TARGET_LUFS. The gain is fixed for the whole track: nothing pumps during a song, and a soft
 intro stays soft (R128 leaves quiet passages out of the measure). A track not measured yet plays
@@ -9,6 +9,7 @@ as it is.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -24,6 +25,14 @@ CEILING_DB = -1.0  # a boost never takes the true peak above this
 _VIDEO = re.compile(r"^(?:youtube|yt):video:([A-Za-z0-9_-]{11})$")
 
 
+def file_key(uri: str) -> str | None:
+    """Name of the track's file in Mopidy's cache (for Bandcamp: file_key in deploy/mopidy/bandcamp)."""
+    if uri.startswith("bandcamp:track:"):
+        return "bc" + hashlib.sha1(uri.encode()).hexdigest()[:16]
+    m = _VIDEO.match(uri)
+    return m.group(1) if m else None
+
+
 def gain_db(lufs: float, peak_db: float | None) -> float:
     gain = max(-MAX_CUT_DB, min(MAX_BOOST_DB, TARGET_LUFS - lufs))
     if gain > 0 and peak_db is not None:
@@ -36,11 +45,11 @@ class Loudness:
         self.folder = Path(folder) if folder else None
 
     def measured(self, track: Track) -> dict | None:
-        m = _VIDEO.match(track.uri)
-        if self.folder is None or not m:
+        key = file_key(track.uri)
+        if self.folder is None or not key:
             return None
         try:
-            data = json.loads((self.folder / f"{m.group(1)}.json").read_text(encoding="utf-8"))
+            data = json.loads((self.folder / f"{key}.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
         lufs = data.get("lufs") if isinstance(data, dict) else None
