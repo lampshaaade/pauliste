@@ -21,11 +21,13 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Request, WebSocket, W
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import i18n
 from .art import ArtFinder, art_url
 from .exports import YouTubeMatcher, ids_key, known_ids, link_of, local_time, playlist_links, to_csv, to_text
 from .health import Health
 from .audio import AudioHub, Listener
 from .config import Settings
+from .i18n import tr
 from .links import parse_playlist
 from .models import Track
 from .mopidy import MopidyError
@@ -40,14 +42,13 @@ log = logging.getLogger(__name__)
 
 STATIC = Path(__file__).parent / "static"
 YEAR = 365 * 24 * 3600
-PUBLIC_PATHS = ("/healthz", "/manifest.webmanifest", "/sw.js", "/host")
+PUBLIC_PATHS = ("/healthz", "/i18n.js", "/manifest.webmanifest", "/sw.js", "/host")
 PUBLIC_PREFIXES = ("/static/", "/api/host/", "/api/player/")
 # Still open to the guests once the party is closed: that is when they take the list home.
 AFTER_PATHS = ("/historique", "/api/history", "/api/like", "/api/playlist", "/api/art")
 AFTER_PREFIXES = ("/api/export/",)
-MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
-          "novembre", "décembre")
 PRESENCE_S = 1.0
+SAVE_DELAY_S = 1.0  # party snapshots: one write per second at most
 
 NO_CODE_HTML = """<!doctype html><html lang="fr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Pauliste</title>
@@ -81,7 +82,7 @@ async def sse_events(
             except asyncio.TimeoutError:
                 yield ": ping\n\n"
                 continue
-            yield f"data: {json.dumps(state, ensure_ascii=False)}\n\n"
+            yield f"data: {state}\n\n"  # serialized once by the party for every page
     finally:
         party.unsubscribe(q)
 
@@ -141,6 +142,7 @@ def create_app(
     mixer=None,
 ) -> FastAPI:
     analyzer = analyzer or Analyzer()
+    i18n.set_lang(settings.ui_lang)
 
     def sign(value: str) -> str:
         return hmac.new(settings.cookie_secret.encode(), value.encode(), hashlib.sha256).hexdigest()
@@ -175,6 +177,7 @@ def create_app(
         yield
         for task in tasks:
             task.cancel()
+        party.flush()  # the last grouped changes
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.health = health
@@ -217,11 +220,11 @@ def create_app(
         if request.cookies.get("party") != party_cookie:
             if is_api(path):
                 return JSONResponse({"error": "no_party"}, status_code=403)
-            return HTMLResponse(NO_CODE_HTML, status_code=403)
+            return HTMLResponse(i18n.translate_html(NO_CODE_HTML), status_code=403)
         if party.closed and path not in AFTER_PATHS and not path.startswith(AFTER_PREFIXES):
             if is_api(path):
                 return JSONResponse({"error": "closed"}, status_code=403)
-            return HTMLResponse(CLOSED_HTML, status_code=403)
+            return HTMLResponse(i18n.translate_html(CLOSED_HTML), status_code=403)
         return await call_next(request)
 
     def device_of(request: Request) -> str | None:
@@ -238,6 +241,7 @@ def create_app(
             "seconds_to_next": party.tokens.seconds_to_next(g.id),
             "cap": party.tokens.cap,
             "liked": party.history.liked_ids(g.id),
+            "mine": party.mine(g.id),
         }
 
     # ---- pages --------------------------------------------------------
@@ -245,21 +249,36 @@ def create_app(
     async def healthz():
         return Response("ok", media_type="text/plain")
 
+    def translated(request: Request, body: str, kind: str) -> Response:
+        """Made from the files and the language: the browser asks each time, and gets it only if it changed."""
+        etag = f'"{hashlib.sha1(body.encode()).hexdigest()}"'
+        headers = {"ETag": etag, "Cache-Control": "no-cache"}
+        if etag in request.headers.get("if-none-match", ""):
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type=kind, headers=headers)
+
+    def page(request: Request, name: str) -> Response:
+        return translated(request, i18n.translate_html((STATIC / name).read_text(encoding="utf-8")), "text/html")
+
+    @app.get("/i18n.js")
+    async def texts(request: Request):
+        return translated(request, i18n.script(), "text/javascript")
+
     @app.get("/")
-    async def index():
-        return FileResponse(STATIC / "index.html")
+    async def index(request: Request):
+        return page(request, "index.html")
 
     @app.get("/host")
-    async def host_page():
-        return FileResponse(STATIC / "host.html")
+    async def host_page(request: Request):
+        return page(request, "host.html")
 
     @app.get("/historique")
-    async def history_page():
-        return FileResponse(STATIC / "history.html")
+    async def history_page(request: Request):
+        return page(request, "history.html")
 
     @app.get("/screen")
-    async def screen_page():
-        return FileResponse(STATIC / "screen.html")
+    async def screen_page(request: Request):
+        return page(request, "screen.html")
 
     @app.get("/sw.js")
     async def service_worker():
@@ -272,8 +291,8 @@ def create_app(
         data = {
             "name": "Pauliste",
             "short_name": "Pauliste",
-            "description": "Le juke-box de la soirée dans ta poche : choisis un titre, dépense un jeton, à toi les enceintes",
-            "lang": "fr",
+            "description": tr("Le juke-box de la soirée dans ta poche : choisis un titre, dépense un jeton, à toi les enceintes"),
+            "lang": i18n.lang(),
             "id": "/",
             "start_url": start,
             "scope": "/",
@@ -379,6 +398,17 @@ def create_app(
             result = await party.add(device, str(body.get("text", "")))
         return JSONResponse(result.to_dict(), status_code=200 if result.ok else 400)
 
+    @app.post("/api/cancel")
+    async def cancel(request: Request, body: dict = Body(...)):
+        """A guest takes back one of their tracks: the token comes back."""
+        device = device_of(request) or ""
+        if not add_limit.hit(device or client_ip(request)):
+            return JSONResponse({"ok": False, "error": "slow_down"}, status_code=429)
+        error = party.cancel(device, str(body.get("id", "")))
+        data = guest_view(device)
+        data.update(ok=error is None, error=error)
+        return JSONResponse(data, status_code=200 if error is None else 400)
+
     @app.get("/api/search")
     async def search(request: Request, q: str = "", source: str = ""):
         q = q.strip()[:100]
@@ -396,8 +426,9 @@ def create_app(
         pending = [i.track for i in party.queue.ordered()]
         if party.now_playing:
             pending.append(party.now_playing.track)
-        queued = {u for t in pending for u in (t.uri, t.origin)}
-        return [{**t.to_dict(), "image": art_url(t), "queued": t.uri in queued} for t in tracks]
+        queued = {u for t in pending + [i.track for i in party.approvals] for u in (t.uri, t.origin)}
+        return [{**t.to_dict(), "image": art_url(t), "queued": t.uri in queued, "long": party.too_long(t)}
+                for t in tracks]
 
     @app.get("/share")
     async def share(request: Request, text: str = "", url: str = "", title: str = ""):
@@ -412,7 +443,8 @@ def create_app(
         if not add_limit.hit(device):
             return RedirectResponse("/?error=slow_down", status_code=303)
         result = await party.add(device, shared)
-        target = f"/?added={result.item.id}" if result.ok else f"/?error={result.error}"
+        added = "approval" if result.approval else result.item.id if result.ok else None
+        target = f"/?added={added}" if result.ok else f"/?error={result.error}"
         return RedirectResponse(target, status_code=303)
 
     # ---- history, likes, exports ----------------------------------------
@@ -447,8 +479,7 @@ def create_app(
         return max(-840, min(840, tz))
 
     def day(at: float, tz: int) -> str:
-        d = local_time(at, offset(tz))
-        return f"{d.day} {MONTHS[d.month - 1]} {d.year}"
+        return i18n.date(local_time(at, offset(tz)))
 
     def export_file(rows: list[dict], fmt: str, name: str, heading: str, tz: int) -> Response:
         if fmt == "csv":
@@ -459,7 +490,7 @@ def create_app(
             return JSONResponse({"error": "bad_format"}, status_code=404)
         stamp = local_time(rows[0]["played_at"] if rows else party.clock(), offset(tz)).strftime("%Y-%m-%d")
         return Response(body.encode(), media_type=f"{kind}; charset=utf-8", headers={
-            "Content-Disposition": f'attachment; filename="pauliste-{name}-{stamp}.{fmt}"', "Cache-Control": "no-store"})
+            "Content-Disposition": f'attachment; filename="pauliste-{tr(name)}-{stamp}.{fmt}"', "Cache-Control": "no-store"})
 
     @app.get("/api/history")
     async def history(request: Request):
@@ -489,7 +520,7 @@ def create_app(
         if rows is None:
             return JSONResponse({"error": "no_guest" if what == "likes" else "bad_export"}, status_code=404)
         when = day(rows[0]["played_at"], tz) if rows else ""
-        heading = "Mes titres préférés, Pauliste" if what == "likes" else f"Pauliste, soirée du {when}"
+        heading = tr("Mes titres préférés, Pauliste") if what == "likes" else tr("Pauliste, soirée du {day}", day=when)
         return export_file(rows, fmt, what, heading, tz)
 
     @app.post("/api/playlist")
@@ -632,6 +663,23 @@ def create_app(
         party.configure(initial, refill, cap)
         return {"ok": True}
 
+    @app.post("/api/host/approve", dependencies=[host])
+    async def host_approve(body: dict = Body(...)):
+        return {"ok": party.approve(str(body.get("item_id", "")), bool(body.get("ok", True)))}
+
+    @app.post("/api/host/max-minutes", dependencies=[host])
+    async def host_max_minutes(body: dict = Body(...)):
+        minutes = body.get("minutes")
+        if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or not 0 <= minutes <= 600:
+            return JSONResponse({"error": "bad_minutes"}, status_code=400)
+        party.set_max_minutes(minutes)
+        return {"ok": True}
+
+    @app.post("/api/host/normalize", dependencies=[host])
+    async def host_normalize(body: dict = Body(...)):
+        party.set_normalize(bool(body.get("on", True)))
+        return {"ok": True}
+
     @app.post("/api/host/fade", dependencies=[host])
     async def host_fade(body: dict = Body(...)):
         seconds = body.get("seconds")
@@ -695,7 +743,7 @@ def create_app(
         rows = party.history.tracks(evening)[::-1]
         if not rows:
             return JSONResponse({"error": "bad_export"}, status_code=404)
-        return export_file(rows, fmt, "soiree", f"Pauliste, soirée du {day(rows[0]['played_at'], tz)}", tz)
+        return export_file(rows, fmt, "soiree", tr("Pauliste, soirée du {day}", day=day(rows[0]["played_at"], tz)), tz)
 
     @app.post("/api/host/playlist", dependencies=[host])
     async def host_playlist(body: dict = Body(...)):
@@ -721,8 +769,8 @@ def create_app(
                     out["saved"] = known["playlist_url"]
                 else:
                     try:
-                        title = f"Pauliste, soirée du {day(rows[0]['played_at'], tz)}"
-                        out["saved"] = await account.create(title, "Les titres joués, dans l'ordre.", found)
+                        title = tr("Pauliste, soirée du {day}", day=day(rows[0]["played_at"], tz))
+                        out["saved"] = await account.create(title, tr("Les titres joués, dans l'ordre."), found)
                     except AccountError as e:
                         return JSONResponse({**out, "error": str(e)}, status_code=502)
                     h.set_playlist(evening, out["saved"], key)
@@ -736,12 +784,14 @@ def build_player(settings: Settings, party: Party, mopidy, resolver, http, hub: 
     """Two decks and a mixer when a second Mopidy is configured and the laptop plays the sound."""
     if hub is not None and settings.mopidy_url_b and settings.audio_source_b and settings.audio_source:
         from .decks import DeckPlayer
+        from .loudness import Loudness
         from .mixer import Mixer
         from .mopidy import MopidyClient
 
         mixer = Mixer(hub.feed, analyzer=analyzer)
         decks = [mopidy, MopidyClient(settings.mopidy_url_b, http)]
         player = DeckPlayer(party, decks, mixer, resolver, settings.fallback_uris,
+                            loudness=Loudness(Path(settings.status_dir) / "loudness"),
                             listening=hub.listening, on_skip=hub.flush)
         return player, mixer
     player = Player(
@@ -783,6 +833,8 @@ def main() -> FastAPI:
             store,
             history=history,
         )
+        party.max_minutes = settings.track_max_minutes
+    party.save_delay = SAVE_DELAY_S
     hub = AudioHub(settings.audio_buffer_s) if settings.audio_source else None
     analyzer = Analyzer()
     player, mixer = build_player(settings, party, mopidy, resolver, http, hub, analyzer)

@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -196,6 +197,7 @@ async def test_subscriber_receives_state_on_add(env):
     state = await asyncio.wait_for(q.get(), 1)
     while not q.empty():
         state = q.get_nowait()
+    state = json.loads(state)  # serialized once, for every page listening
     assert state["queue"][0]["title"] == "Dancing Queen"
     assert state["queue"][0]["guest_name"] == "Alice"
     party.unsubscribe(q)
@@ -218,9 +220,9 @@ async def test_host_state_lists_guests(env):
     g = party.join("dev1", "Alice")
     h = party.host_state()
     assert h["guests"] == [{"id": g.id, "name": "Alice", "banned": False, "balance": 3, "seconds_to_next": 1200}]
-    assert h["settings"] == {"initial": 3, "refill_minutes": 20, "cap": 5, "fade_s": 6.0}
+    assert h["settings"] == {"initial": 3, "refill_minutes": 20, "cap": 5, "fade_s": 6.0, "max_minutes": 10, "normalize": True}
     party.configure(4, 10, 6)
-    assert party.host_state()["settings"] == {"initial": 4, "refill_minutes": 10, "cap": 6, "fade_s": 6.0}
+    assert party.host_state()["settings"] == {"initial": 4, "refill_minutes": 10, "cap": 6, "fade_s": 6.0, "max_minutes": 10, "normalize": True}
 
 
 async def test_grant(env):
@@ -371,3 +373,167 @@ async def test_fade_is_clamped(env):
     assert party.fade_s == 0
     party.set_fade(40)
     assert party.fade_s == 12
+
+
+# ---- a guest takes a track back ------------------------------------------------
+async def test_guest_cancels_own_track_and_gets_token_back(env):
+    party, *_ = env
+    party.join("dev1", "Alice")
+    item = (await party.add("dev1", LINK)).item
+    g = party.guest("dev1")
+    assert party.tokens.balance(g.id) == 2
+    assert party.cancel("dev1", item.id) is None
+    assert len(party.queue) == 0
+    assert party.tokens.balance(g.id) == 3
+
+
+async def test_guest_cannot_cancel_someone_elses_track(env):
+    party, *_ = env
+    party.join("dev1", "Alice")
+    party.join("dev2", "Bob")
+    item = (await party.add("dev1", LINK)).item
+    assert party.cancel("dev2", item.id) == "not_yours"
+    assert party.cancel("nobody", item.id) == "no_guest"
+    assert party.cancel("dev2", "missing") == "not_yours"
+    assert len(party.queue) == 1
+
+
+async def test_guest_cannot_cancel_the_track_already_loaded_next(env):
+    party, *_ = env
+    party.join("dev1", "Alice")
+    item = (await party.add("dev1", LINK)).item
+    party.queue.pin(item.id)
+    assert party.cancel("dev1", item.id) == "too_late"
+    assert len(party.queue) == 1
+
+
+async def test_mine_lists_positions_and_what_waits_for_the_host(env):
+    party, fake, *_ = env
+    long = Track("youtube:video:mix", "Mix d'une heure", "DJ", "youtube", 3_600_000)
+    fake.add(long)
+    party.join("dev1", "Alice")
+    party.join("dev2", "Bob")
+    await party.add("dev2", LINK2)
+    a = (await party.add("dev1", LINK)).item
+    m = (await party.add_uri("dev1", long.uri)).item
+    mine = party.mine(party.guest("dev1").id)
+    assert [(x["id"], x["position"], x["approval"]) for x in mine] == [(a.id, 2, False), (m.id, None, True)]
+
+
+# ---- long tracks wait for the host ----------------------------------------------
+@pytest.fixture
+def long_track(env):
+    party, fake, *_ = env
+    t = Track("youtube:video:mix", "Mix d'une heure", "DJ", "youtube", 11 * 60_000)
+    fake.add(t)
+    return t
+
+
+async def test_long_track_waits_for_approval_and_costs_a_token(env, long_track):
+    party, *_ = env
+    party.join("dev1", "Alice")
+    res = await party.add_uri("dev1", long_track.uri)
+    assert res.ok and res.approval and res.balance == 2
+    assert len(party.queue) == 0
+    assert [i.id for i in party.approvals] == [res.item.id]
+    assert party.host_state()["approvals"][0]["title"] == "Mix d'une heure"
+    assert party.public_state()["approvals"] == 1
+
+
+async def test_host_approves_long_track(env, long_track):
+    party, *_ = env
+    party.join("dev1", "Alice")
+    item = (await party.add_uri("dev1", long_track.uri)).item
+    assert party.approve(item.id, True)
+    assert [i.id for i in party.queue.ordered()] == [item.id]
+    assert party.approvals == []
+    assert not party.approve(item.id, True)  # already decided
+
+
+async def test_host_refuses_long_track_and_refunds(env, long_track):
+    party, *_ = env
+    g = party.join("dev1", "Alice")
+    item = (await party.add_uri("dev1", long_track.uri)).item
+    assert party.approve(item.id, False)
+    assert len(party.queue) == 0 and party.approvals == []
+    assert party.tokens.balance(g.id) == 3
+
+
+async def test_no_limit_and_unknown_length_go_straight_in(env, long_track):
+    party, fake, *_ = env
+    party.join("dev1", "Alice")
+    party.set_max_minutes(0)
+    assert not (await party.add_uri("dev1", long_track.uri)).approval
+    party.set_max_minutes(10)
+    unknown = Track("youtube:video:unk", "Sans durée", "X", "youtube", None)
+    fake.add(unknown)
+    assert not (await party.add_uri("dev1", unknown.uri)).approval
+    assert len(party.queue) == 2
+
+
+async def test_track_waiting_for_approval_counts_as_duplicate(env, long_track):
+    party, *_ = env
+    party.join("dev1", "Alice")
+    party.join("dev2", "Bob")
+    await party.add_uri("dev1", long_track.uri)
+    assert (await party.add_uri("dev2", long_track.uri)).error == "duplicate"
+
+
+async def test_guest_cancels_track_waiting_for_approval(env, long_track):
+    party, *_ = env
+    g = party.join("dev1", "Alice")
+    item = (await party.add_uri("dev1", long_track.uri)).item
+    assert party.cancel("dev1", item.id) is None
+    assert party.approvals == [] and party.tokens.balance(g.id) == 3
+
+
+async def test_approvals_limit_and_normalize_survive_a_restart(env, long_track):
+    party, _, clock, tmp = env
+    party.join("dev1", "Alice")
+    item = (await party.add_uri("dev1", long_track.uri)).item
+    party.set_max_minutes(8)
+    party.set_normalize(False)
+    restored = Party.restore(Store(tmp / "state.json").load(), party.resolver, Store(tmp / "state.json"), clock=clock)
+    assert [i.id for i in restored.approvals] == [item.id]
+    assert restored.max_minutes == 8 and restored.normalize is False
+    old = Store(tmp / "state.json").load()
+    for key in ("approvals", "max_minutes", "normalize"):
+        del old[key]
+    older = Party.restore(old, party.resolver, Store(tmp / "state.json"), clock=clock)
+    assert older.approvals == [] and older.max_minutes == 10 and older.normalize is True
+
+
+# ---- grouped writes ----------------------------------------------------------------
+class CountingStore(Store):
+    def __init__(self, path):
+        super().__init__(path)
+        self.writes = 0
+
+    def save(self, d):
+        self.writes += 1
+        super().save(d)
+
+
+async def test_changes_in_a_burst_make_one_write(env, tmp_path):
+    party, *_ = env
+    party.store = store = CountingStore(tmp_path / "grouped.json")
+    party.save_delay = 0.05
+    for n in range(20):
+        party.join(f"dev{n}", f"Invité {n}")
+    assert store.writes == 0
+    await asyncio.sleep(0.1)
+    assert store.writes == 1
+    assert len(store.load()["guests"]) == 20
+
+
+async def test_flush_writes_at_once(env, tmp_path):
+    party, *_ = env
+    party.store = store = CountingStore(tmp_path / "grouped.json")
+    party.save_delay = 10
+    party.join("dev1", "Alice")
+    party.flush()
+    assert store.writes == 1 and store.load()["guests"][0]["name"] == "Alice"
+    await asyncio.sleep(0)
+    party.join("dev2", "Bob")  # a new timer after the flush
+    party.flush()
+    assert store.writes == 2

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import secrets
 import time
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from typing import Callable
 from .art import art_url
 from .fairqueue import FairQueue
 from .history import History
+from .i18n import tr
 from .links import parse_link
 from .match import same_song
 from .models import Guest, QueueItem, Track
@@ -22,6 +24,8 @@ from .tokens import TokenBook
 MAX_NAME = 24
 MAX_ALERTS = 20
 PUBLIC_QUEUE_LEN = 20
+AUTO = "Auto"  # shown in place of the guest for a backup playlist track
+MAX_MINUTES_DEFAULT = 10  # longer tracks (mixes, a whole album in one video) wait for the host
 
 
 @dataclass
@@ -31,6 +35,7 @@ class AddResult:
     error: str | None
     balance: int
     seconds_to_next: int | None
+    approval: bool = False  # too long: waits for the host
 
     def to_dict(self) -> dict:
         return {
@@ -39,6 +44,7 @@ class AddResult:
             "error": self.error,
             "balance": self.balance,
             "seconds_to_next": self.seconds_to_next,
+            "approval": self.approval,
         }
 
 
@@ -63,6 +69,7 @@ class Party:
         store: Store,
         clock: Callable[[], float] = time.time,
         history: History | None = None,
+        save_delay: float = 0.0,
     ):
         self.tokens = tokens
         self.queue = queue
@@ -75,6 +82,7 @@ class Party:
         self.guests: dict[str, Guest] = {}  # guest id -> Guest
         self._devices: dict[str, str] = {}  # device token -> guest id
         self.now_playing: QueueItem | None = None
+        self.auto_next: QueueItem | None = None  # backup track the player will play if nobody adds one
         self.alerts: list[str] = []
         self.mopidy_ok = True
         self.player_connected: bool | None = None  # laptop playing the sound; None = Mopidy's own sound card
@@ -85,6 +93,11 @@ class Party:
         self.fallback: list[dict] = []  # [{"uri", "name", "count", "image"}], chosen by the host
         self.fallback_version = 0
         self.fade_s = FADE_DEFAULT_S  # crossfade between tracks, with two decks
+        self.max_minutes = MAX_MINUTES_DEFAULT  # 0 = no limit
+        self.approvals: list[QueueItem] = []  # too long: paid for, waiting for the host
+        self.normalize = True  # same loudness from one track to the next (two decks)
+        self.save_delay = save_delay  # snapshots grouped: at most one write per save_delay
+        self._save_timer: asyncio.TimerHandle | None = None
         self._subscribers: set[asyncio.Queue] = set()
         self._lock = asyncio.Lock()
 
@@ -92,7 +105,7 @@ class Party:
     def join(self, device_id: str, name: str) -> Guest:
         name = (name or "").strip()
         if not 1 <= len(name) <= MAX_NAME:
-            raise ValueError(f"Le pseudo doit faire entre 1 et {MAX_NAME} caractères")
+            raise ValueError(tr("Le pseudo doit faire entre 1 et {max} caractères", max=MAX_NAME))
         gid = self._devices.get(device_id)
         if gid:
             self.guests[gid].name = name
@@ -153,17 +166,78 @@ class Party:
         except Exception:  # network…
             return self._result(gid, False, None, "not_found")
         async with self._lock:
-            pending = [i.track for i in self.queue.ordered()] + ([self.now_playing.track] if self.now_playing else [])
+            pending = [i.track for i in self.queue.ordered()] + [i.track for i in self.approvals]
+            if self.now_playing:
+                pending.append(self.now_playing.track)
             if any(_duplicate(track, t) for t in pending):
                 return self._result(gid, False, None, "duplicate")
             if not self.tokens.spend(gid):
                 return self._result(gid, False, None, "no_tokens")
             item = QueueItem(secrets.token_hex(4), track, gid, self.clock())
-            self.queue.add(item)
+            long = self.too_long(track)
+            if long:
+                self.approvals.append(item)
+            else:
+                self.queue.add(item)
             self._changed()
-        return self._result(gid, True, item, None)
+        result = self._result(gid, True, item, None)
+        result.approval = long
+        return result
+
+    def too_long(self, track: Track) -> bool:
+        """Over the host's limit. An unknown length passes: nothing to judge it by."""
+        return bool(self.max_minutes) and (track.duration_ms or 0) > self.max_minutes * 60_000
+
+    def cancel(self, device_id: str, item_id: str) -> str | None:
+        """A guest takes back one of their tracks, and its token. None if done, else why not."""
+        guest = self.guest(device_id)
+        if guest is None:
+            return "no_guest"
+        item = next((i for i in self.queue.ordered() + self.approvals if i.id == item_id), None)
+        if item is None or item.guest_id != guest.id:
+            return "not_yours"
+        if item.id == self.queue.pinned:
+            return "too_late"  # already loaded on the other deck: it plays next
+        if item in self.approvals:
+            self.approvals.remove(item)
+        else:
+            self.queue.remove(item.id)
+        self.tokens.refund(guest.id)
+        self._changed()
+        return None
+
+    def mine(self, gid: str) -> list[dict]:
+        """A guest's tracks still to come, for their page."""
+        order = self.queue.ordered()
+        out = [
+            dict(self._view(it), position=n + 1, next=it.id == self.queue.pinned, approval=False)
+            for n, it in enumerate(order) if it.guest_id == gid
+        ]
+        out += [dict(self._view(it), position=None, next=False, approval=True) for it in self.approvals if it.guest_id == gid]
+        return out
 
     # ---- host ---------------------------------------------------------
+    def approve(self, item_id: str, ok: bool) -> bool:
+        """The host lets a long track in, or turns it down (token refunded)."""
+        item = next((i for i in self.approvals if i.id == item_id), None)
+        if item is None:
+            return False
+        self.approvals.remove(item)
+        if ok:
+            self.queue.add(item)  # keeps its time of request: its turn, as if it had been queued then
+        elif item.guest_id:
+            self.tokens.refund(item.guest_id)
+        self._changed()
+        return True
+
+    def set_max_minutes(self, minutes: float) -> None:
+        self.max_minutes = max(0.0, float(minutes))
+        self._changed()
+
+    def set_normalize(self, on: bool) -> None:
+        self.normalize = bool(on)
+        self._changed()
+
     def remove(self, item_id: str, refund: bool = True) -> bool:
         item = self.queue.remove(item_id)
         if item is None:
@@ -288,7 +362,7 @@ class Party:
         lost = self.player_connected and not ok
         self.player_connected = ok
         if lost:
-            self.alert("Aucun lecteur connecté — musique en pause")
+            self.alert(tr("Aucun lecteur connecté — musique en pause"))
 
     def align_elapsed(self, elapsed_s: float, tolerance_s: float = 1.0) -> None:
         """Where the player really is in the track: a slow start (YouTube can take 10 s) must not
@@ -323,7 +397,20 @@ class Party:
             self.now_playing_since += seconds
             self._changed()
 
+    def set_auto_next(self, item: QueueItem | None) -> None:
+        if (item and item.id) != (self.auto_next and self.auto_next.id):
+            self.auto_next = item
+            self._changed()
+
     # ---- views --------------------------------------------------------
+    def _auto_view(self) -> list[dict]:
+        """The backup track coming next, shown like a queued one. Only when no guest's track is
+        waiting: those always go first."""
+        item, now = self.auto_next, self.now_playing
+        if item is None or self.closed or len(self.queue) or (now and now.id == item.id):
+            return []
+        return [dict(self._view(item), guest_name=AUTO, auto=True)]
+
     def _view(self, item: QueueItem) -> dict:
         g = self.guests.get(item.guest_id) if item.guest_id else None
         t = item.track
@@ -340,18 +427,20 @@ class Party:
     def public_state(self) -> dict:
         return {
             "now_playing": self._view(self.now_playing) if self.now_playing else None,
-            "queue": [self._view(i) for i in self.queue.ordered()[:PUBLIC_QUEUE_LEN]],
+            "queue": [self._view(i) for i in self.queue.ordered()[:PUBLIC_QUEUE_LEN]] + self._auto_view(),
             "closed": self.closed,
             "theme": self.theme,
             "now_playing_since": self.now_playing_since,
             "paused_at": self.paused_at,
             "server_time": self.clock(),
             "history": self.history_version,
+            "max_minutes": self.max_minutes,
+            "approvals": len(self.approvals),  # tells guests' pages that one was decided
         }
 
     def host_state(self) -> dict:
         state = self.public_state()
-        state["queue"] = [dict(self._view(i), guest_id=i.guest_id) for i in self.queue.ordered()]
+        state["queue"] = [dict(self._view(i), guest_id=i.guest_id) for i in self.queue.ordered()] + self._auto_view()
         state["guests"] = [
             {
                 "id": g.id,
@@ -362,15 +451,18 @@ class Party:
             }
             for g in self.guests.values()
         ]
+        state["approvals"] = [dict(self._view(i), guest_id=i.guest_id) for i in self.approvals]
         state["alerts"] = list(self.alerts)
         state["fallback"] = [dict(f) for f in self.fallback]
         state["mopidy_ok"] = self.mopidy_ok
-        state["themes"] = [{"id": k, "name": v} for k, v in THEMES.items()]
+        state["themes"] = [{"id": k, "name": tr(v)} for k, v in THEMES.items()]
         state["settings"] = {
             "initial": self.tokens.initial,
             "refill_minutes": self.tokens.refill_seconds / 60,
             "cap": self.tokens.cap,
             "fade_s": self.fade_s,
+            "max_minutes": self.max_minutes,
+            "normalize": self.normalize,
         }
         return state
 
@@ -384,15 +476,38 @@ class Party:
         self._subscribers.discard(q)
 
     def _changed(self) -> None:
-        self.store.save(self.snapshot())
-        state = self.public_state()
+        self._save_soon()
+        if not self._subscribers:
+            return
+        data = json.dumps(self.public_state(), ensure_ascii=False)  # once for every page listening
         for q in list(self._subscribers):
             if q.full():
                 try:
                     q.get_nowait()
                 except asyncio.QueueEmpty:
                     pass
-            q.put_nowait(state)
+            q.put_nowait(data)
+
+    def _save_soon(self) -> None:
+        """Changes come in bursts (a tick, a fade): one write for the lot, a moment later."""
+        if self.save_delay <= 0:
+            self.store.save(self.snapshot())
+            return
+        if self._save_timer is not None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self.store.save(self.snapshot())
+            return
+        self._save_timer = loop.call_later(self.save_delay, self.flush)
+
+    def flush(self) -> None:
+        """Write the snapshot now (also on shutdown)."""
+        if self._save_timer is not None:
+            self._save_timer.cancel()
+            self._save_timer = None
+        self.store.save(self.snapshot())
 
     def snapshot(self) -> dict:
         return {
@@ -406,6 +521,9 @@ class Party:
             "alerts": list(self.alerts),
             "fallback": [dict(f) for f in self.fallback],
             "fade_s": self.fade_s,
+            "max_minutes": self.max_minutes,
+            "approvals": [i.to_dict() for i in self.approvals],
+            "normalize": self.normalize,
         }
 
     @classmethod
@@ -423,4 +541,8 @@ class Party:
         party.fallback = [{"image": None, **f} for f in d.get("fallback", [])]
         fade = d.get("fade_s", FADE_DEFAULT_S)
         party.fade_s = max(0.0, min(FADE_MAX_S, float(fade))) if isinstance(fade, (int, float)) else FADE_DEFAULT_S
+        limit = d.get("max_minutes", MAX_MINUTES_DEFAULT)
+        party.max_minutes = max(0.0, float(limit)) if isinstance(limit, (int, float)) else MAX_MINUTES_DEFAULT
+        party.approvals = [QueueItem.from_dict(x) for x in d.get("approvals", [])]
+        party.normalize = bool(d.get("normalize", True))
         return party

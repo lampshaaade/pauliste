@@ -174,7 +174,7 @@ async def test_host_skip_remove_grant_ban(env):
     await client.post("/api/host/volume", json={"level": 70})
     assert fake.volume == 70
     r = await client.post("/api/host/settings", json={"initial": 2, "refill_minutes": 5, "cap": 4})
-    assert r.status_code == 200 and party.host_state()["settings"] == {"initial": 2, "refill_minutes": 5, "cap": 4, "fade_s": 6.0}
+    assert r.status_code == 200 and party.host_state()["settings"] == {"initial": 2, "refill_minutes": 5, "cap": 4, "fade_s": 6.0, "max_minutes": 10, "normalize": True}
     r = await client.post("/api/host/settings", json={"initial": 2, "refill_minutes": 0, "cap": 4})
     assert r.status_code == 400
     assert (await client.post("/api/host/fade", json={"seconds": 9})).json() == {"ok": True}
@@ -536,3 +536,54 @@ async def test_host_state_lists_source_warnings(env):
 def test_status_dir_setting():
     assert Settings.from_env({"HOST_PIN": "1", "COOKIE_SECRET": "s", "PARTY_CODE": "p"}).status_dir == "/var/lib/pauliste-status"
     assert Settings.from_env({"HOST_PIN": "1", "COOKIE_SECRET": "s", "PARTY_CODE": "p", "STATUS_DIR": "/x"}).status_dir == "/x"
+
+
+async def test_guest_cancels_own_track_over_http(env):
+    client, party, *_ = env
+    await joined(client)
+    item = (await client.post("/api/add", json={"text": LINK})).json()["item"]
+    me = (await client.get("/api/me")).json()
+    assert [(m["id"], m["position"]) for m in me["mine"]] == [(item["id"], 1)]
+    r = await client.post("/api/cancel", json={"id": item["id"]})
+    assert r.status_code == 200 and r.json()["ok"] and r.json()["balance"] == 3 and r.json()["mine"] == []
+    r = await client.post("/api/cancel", json={"id": item["id"]})
+    assert r.status_code == 400 and r.json()["error"] == "not_yours"
+
+
+async def test_long_track_needs_host_approval_over_http(env):
+    client, party, fake, _ = env
+    mix = Track("youtube:video:mix", "Mix", "DJ", "youtube", 3_600_000)
+    fake.add(mix)
+    fake.search_results["youtube:|any=mix"] = [mix, YT]
+    await joined(client)
+    found = (await client.get("/api/search", params={"q": "mix", "source": "youtube"})).json()
+    assert [t["long"] for t in found] == [True, False]
+    r = (await client.post("/api/add", json={"uri": mix.uri})).json()
+    assert r["ok"] and r["approval"]
+    assert (await client.get("/api/me")).json()["mine"][0]["approval"] is True
+    assert (await client.post("/api/host/approve", json={"item_id": r["item"]["id"]})).status_code == 401
+    await host(client)
+    state = (await client.get("/api/host/state")).json()
+    assert [a["title"] for a in state["approvals"]] == ["Mix"]
+    assert (await client.post("/api/host/approve", json={"item_id": r["item"]["id"], "ok": True})).json() == {"ok": True}
+    assert [i.track.uri for i in party.queue.ordered()] == [mix.uri]
+
+
+async def test_host_sets_length_limit_and_normalization(env):
+    client, party, *_ = env
+    await enter(client)
+    await host(client)
+    assert (await client.post("/api/host/max-minutes", json={"minutes": 15})).json() == {"ok": True}
+    assert party.max_minutes == 15
+    for bad in (-1, "10", True, 1000):
+        assert (await client.post("/api/host/max-minutes", json={"minutes": bad})).status_code == 400
+    assert (await client.post("/api/host/normalize", json={"on": False})).json() == {"ok": True}
+    assert party.normalize is False
+
+
+async def test_sharing_a_long_track_says_it_waits_for_the_host(env):
+    client, _, fake, _ = env
+    fake.add(Track("youtube:video:mix", "Mix", "DJ", "youtube", 3_600_000))
+    await joined(client)
+    r = await client.get("/share", params={"text": "https://youtu.be/mix"})
+    assert r.headers["location"] == "/?added=approval"

@@ -12,6 +12,7 @@ Any real Spotify/YouTube link works (real title/artist/cover from public metadat
 import asyncio
 import atexit
 import html as htmllib
+import os
 import re
 import subprocess
 import sys
@@ -227,6 +228,7 @@ class DemoMopidy(FakeMopidy):
 
 tracks = [Track(f"youtube:video:demo{i}", f"Titre YouTube {i}", "Artiste Y", "youtube", 180000) for i in range(1, 6)]
 tracks += [Track(f"spotify:track:sp{i}", f"Titre Spotify {i}", "Artiste S", "spotify", 200000) for i in range(1, 4)]
+tracks.append(Track("youtube:video:demomix", "Mix YouTube d'une heure", "DJ Y", "youtube", 3600000))  # waits for the host
 fallback = [Track(f"subidy:song:f{i}", f"Secours {i}", "Playlist", "subsonic", 150000) for i in range(1, 4)]
 analyzer = Analyzer()
 hub = AudioHub() if "--browser" in sys.argv else None
@@ -238,7 +240,7 @@ fake.playlists = {"subidy:playlist:fb": [t.uri for t in fallback], "spotify:play
 fake.playlist_names = {"subidy:playlist:fb": "Secours maison (Subsonic)", "spotify:playlist:apero": "Apéro (Spotify)"}
 
 settings = Settings(host_pin="1234", party_code="demo", cookie_secret="dev", public_url="http://localhost:8000",
-                    data_dir="data", secure_cookies=False)
+                    data_dir="data", secure_cookies=False, ui_lang=os.environ.get("UI_LANG", "fr"))
 resolver = Resolver(fake, httpx.AsyncClient())
 party = Party(TokenBook(), FairQueue(), resolver, Store("data/demo-state.json"))
 mixer = None

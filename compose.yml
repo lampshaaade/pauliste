@@ -4,6 +4,8 @@
 #   cp deploy/mopidy.env.example mopidy.env       # facultatif : Spotify, Subsonic
 #   docker compose up -d --build
 #
+# Langue de l'interface / interface language : UI_LANG plus bas (fr, en).
+#
 # L'app écoute sur http://127.0.0.1:8000. Les invités y accèdent par un reverse proxy en HTTPS
 # (Caddy, Traefik, nginx…) qui envoie PUBLIC_URL vers ce port : voir le README.
 name: pauliste
@@ -53,6 +55,7 @@ services:
     restart: unless-stopped
     env_file: pauliste.env
     environment:
+      UI_LANG: fr                    # fr ou en : langue des pages / language of the pages
       MOPIDY_URL: http://mopidy:6680
       AUDIO_SOURCE: mopidy:5556
       SPECTRUM_SOURCE: mopidy:5555

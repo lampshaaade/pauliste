@@ -99,7 +99,7 @@
       $("retro-state").textContent = t ? "▶" : "■";
       $("retro-cur").innerHTML = t ? `<span>1.</span><span class="t">${esc(t.artist)} - ${esc(t.title)}</span><span class="d">${mmss((t.duration_ms || 0) / 1000)}</span>` : "";
       $("retro-cur").style.display = t ? "" : "none";
-      $("retro-count").textContent = `${(t ? 1 : 0) + s.queue.length} titre(s)`;
+      $("retro-count").textContent = tr("{n} titre(s)", { n: (t ? 1 : 0) + s.queue.length });
     },
     init() { peaks = new Array(BARS).fill(0); speed = new Array(BARS).fill(0); },
     draw(ctx, w, h, viz) {

@@ -301,3 +301,9 @@ def test_logwatch_follows_spotify_going_away_and_back(tmp_path):
     assert json.loads((tmp_path / "a.json").read_text()) == {"problems": {"spotify_offline": 5.0}}
     w.line("                  Spotify reconnected")
     assert json.loads((tmp_path / "a.json").read_text()) == {"problems": {}}
+
+
+def test_mopidy_image_measures_loudness():
+    dockerfile = (MOPIDY / "Dockerfile").read_text(encoding="utf-8")
+    assert "loudness.py" in dockerfile and "ffmpeg" in dockerfile
+    assert "loudness.py" in (MOPIDY / "entrypoint.sh").read_text(encoding="utf-8")

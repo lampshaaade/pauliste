@@ -1,26 +1,29 @@
 "use strict";
 
 const MESSAGES = {
-  no_tokens: (m) => `Plus de jeton pour l'instant. Le prochain arrive dans ${m} min.`,
-  no_link: () => "Je ne reconnais pas ce lien. Partage un titre depuis Spotify, Deezer, YouTube ou Subsonic.",
-  unknown_link: () => "Je ne reconnais pas ce lien. Partage un titre depuis Spotify, Deezer, YouTube ou Subsonic.",
-  not_a_track: () => "Partage un seul titre, pas un album ou une playlist.",
-  not_found: () => "Titre introuvable sur nos sources.",
-  no_youtube: () => "Introuvable sur YouTube. Essaie une autre version du titre.",
-  unsupported: () => "Titre introuvable sur nos sources.",
-  duplicate: () => "Ce titre est déjà dans la file.",
-  banned: () => "L'hôte a désactivé tes ajouts.",
-  slow_down: () => "Doucement, réessaie dans une minute.",
-  no_guest: () => "Choisis d'abord un pseudo.",
-  bad_name: () => "Le pseudo doit faire entre 1 et 24 caractères.",
-  closed: () => "La soirée est terminée. Merci d'être venu·e.",
-  network: () => "Connexion perdue, réessaie.",
-  unavailable: () => "Le lecteur redémarre, réessaie dans un instant.",
-  not_likable: () => "Ce titre vient d'être passé, il ne peut plus être liké.",
-  source_down: () => "Cette source ne répond pas pour l'instant. Essaie Tout.",
+  no_tokens: (m) => tr("Plus de jeton pour l'instant. Le prochain arrive dans {m} min.", { m }),
+  no_link: () => tr("Je ne reconnais pas ce lien. Partage un titre depuis Spotify, Deezer, YouTube ou Subsonic."),
+  unknown_link: () => tr("Je ne reconnais pas ce lien. Partage un titre depuis Spotify, Deezer, YouTube ou Subsonic."),
+  not_a_track: () => tr("Partage un seul titre, pas un album ou une playlist."),
+  not_found: () => tr("Titre introuvable sur nos sources."),
+  no_youtube: () => tr("Introuvable sur YouTube. Essaie une autre version du titre."),
+  unsupported: () => tr("Titre introuvable sur nos sources."),
+  duplicate: () => tr("Ce titre est déjà dans la file."),
+  banned: () => tr("L'hôte a désactivé tes ajouts."),
+  slow_down: () => tr("Doucement, réessaie dans une minute."),
+  no_guest: () => tr("Choisis d'abord un pseudo."),
+  bad_name: () => tr("Le pseudo doit faire entre 1 et 24 caractères."),
+  closed: () => tr("La soirée est terminée. Merci d'être venu·e."),
+  network: () => tr("Connexion perdue, réessaie."),
+  unavailable: () => tr("Le lecteur redémarre, réessaie dans un instant."),
+  not_likable: () => tr("Ce titre vient d'être passé, il ne peut plus être liké."),
+  not_yours: () => tr("Ce titre n'est plus dans la file."),
+  too_late: () => tr("Trop tard : ce titre est déjà prêt, il passe juste après."),
+  source_down: () => tr("Cette source ne répond pas pour l'instant. Essaie Tout."),
 };
-const ADDED = "Ajouté. Il passera à ton tour.";
-const SOURCES = { spotify: "Spotify", subsonic: "Bibliothèque", youtube: "YouTube" };
+const ADDED = tr("Ajouté. Il passera à ton tour.");
+const TO_APPROVE = tr("Titre long : l'hôte doit l'accepter. S'il refuse, ton jeton est rendu.");
+const SOURCES = { spotify: "Spotify", subsonic: tr("Bibliothèque"), youtube: "YouTube" };
 const LINK_RE = /^\s*\S*(https?:\/\/|spotify:)/i;
 const DISMISS_KEY = "pauliste.install.later";
 
@@ -98,9 +101,10 @@ function renderMe() {
   $("me-name").textContent = me.guest.name;
   $("me-name").classList.remove("hidden");
   if (me.liked) { likes = new Set(me.liked); renderLike(); }
+  renderMine();
   const n = me.balance;
   $("balance").textContent = n;
-  $("balance-label").textContent = n > 1 ? "jetons" : "jeton";
+  $("balance-label").textContent = trn(n, "jeton", "jetons");
   const cap = Math.max(me.cap || 0, n, 0);
   $("dots").innerHTML = Array.from({ length: Math.min(cap, 12) }, (_, i) =>
     `<span class="token${i < n ? "" : " empty"}"></span>`).join("");
@@ -113,10 +117,10 @@ function tickNext() {
   const el = $("next");
   if (!me || !me.guest) return;
   if (me.guest.banned) { el.textContent = MESSAGES.banned(); return; }
-  if (nextAt == null) { el.textContent = "Maximum atteint"; return; }
+  if (nextAt == null) { el.textContent = tr("Maximum atteint"); return; }
   const s = Math.round((nextAt - Date.now()) / 1000);
   if (s <= 0) { refreshMe(); return; }
-  el.textContent = `Prochain jeton dans ${minutes(s)} min`;
+  el.textContent = tr("Prochain jeton dans {m} min", { m: minutes(s) });
 }
 
 let likeSeq = 0; // likes asked for: an answer from before a tap must not undo it
@@ -125,6 +129,46 @@ async function refreshMe() {
   const { status, data } = await api("/api/me");
   if (seq !== likeSeq) delete data.liked;
   if (status === 200) { me = data; renderMe(); }
+}
+
+// ---- my tracks: where they are in the queue, and taking one back -------
+function renderMine() {
+  const mine = me.mine || [];
+  $("mine-card").classList.toggle("hidden", !mine.length);
+  $("mine").innerHTML = mine.map((t) => {
+    const where = t.approval ? tr("En attente de l'hôte") : t.next ? tr("Prochain titre")
+      : t.position === 1 ? tr("1er dans la file") : tr("{n}e dans la file", { n: t.position });
+    return `<li><div class="item"><span class="t">${esc(t.title)}</span><span class="a">${esc(t.artist)}</span>
+        <span class="src">${where}</span></div>
+      ${t.next ? "" : `<button class="secondary icon" type="button" data-cancel="${esc(t.id)}" title="${tr("Retirer")}" aria-label="${esc(tr("Retirer {title}, jeton rendu", { title: t.title }))}">${ICON("x")}</button>`}</li>`;
+  }).join("");
+}
+
+async function onMineClick(e) {
+  const btn = e.target.closest("button[data-cancel]");
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const { data } = await api("/api/cancel", { id: btn.dataset.cancel });
+    banner(data.ok ? tr("Titre retiré, jeton rendu.") : errorText(data.error), !!data.ok);
+  } catch (_) {
+    banner(MESSAGES.network(), false);
+    btn.disabled = false;
+  }
+  refreshMe().catch(() => {});
+}
+
+// The shared state does not say whose tracks are whose: ask again when the queue has moved.
+// Spread over a second, so that all the phones do not ask at once.
+let queueSeen = null, mineTimer = null;
+function watchQueue(s) {
+  const seen = [s.now_playing && s.now_playing.id, s.approvals, ...s.queue.map((t) => t.id)].join();
+  if (seen === queueSeen) return;
+  const first = queueSeen === null;
+  queueSeen = seen;
+  if (first || !me || !me.guest) return;
+  clearTimeout(mineTimer);
+  mineTimer = setTimeout(() => refreshMe().catch(() => {}), 200 + Math.random() * 1000);
 }
 
 // ---- install ----------------------------------------------------------
@@ -138,8 +182,8 @@ function renderInstall() {
   $("shortcut").classList.toggle("hidden", !(isIOS && config.ios_shortcut_url && (isStandalone() || dismissed() || !show)));
   if (config.ios_shortcut_url) $("shortcut-link").href = config.ios_shortcut_url;
   $("share-hint").textContent = isStandalone() && isAndroid && !isFirefoxAndroid
-    ? "Tu peux aussi partager un titre depuis Spotify, Deezer ou YouTube → Pauliste."
-    : "Tu peux aussi coller un lien Spotify, Deezer ou YouTube dans le champ.";
+    ? tr("Tu peux aussi partager un titre depuis Spotify, Deezer ou YouTube → Pauliste.")
+    : tr("Tu peux aussi coller un lien Spotify, Deezer ou YouTube dans le champ.");
 }
 
 function personalLink() {
@@ -150,9 +194,9 @@ function personalLink() {
 async function copyLink() {
   try {
     await navigator.clipboard.writeText(personalLink());
-    banner("Lien copié. Il est personnel : garde-le pour toi.", true);
+    banner(tr("Lien copié. Il est personnel : garde-le pour toi."), true);
   } catch (_) {
-    banner("Copie impossible : ouvre le QR code de la soirée avec Chrome.", false);
+    banner(tr("Copie impossible : ouvre le QR code de la soirée avec Chrome."), false);
   }
 }
 
@@ -190,7 +234,7 @@ window.addEventListener("beforeinstallprompt", (e) => {
 });
 window.addEventListener("appinstalled", () => {
   $("install").classList.add("hidden");
-  banner("Pauliste est installée. Partage tes titres depuis Spotify, Deezer ou YouTube → Pauliste.", true);
+  banner(tr("Pauliste est installée. Partage tes titres depuis Spotify, Deezer ou YouTube → Pauliste."), true);
 });
 
 // ---- now playing ------------------------------------------------------
@@ -224,7 +268,7 @@ function renderNow(s) {
     if (t) {
       now.querySelector(".title").textContent = t.title;
       now.querySelector(".artist").textContent = t.artist;
-      now.querySelector(".who").textContent = t.guest_name ? "Ajouté par " + t.guest_name : "Playlist de la soirée";
+      now.querySelector(".who").textContent = t.guest_name ? tr("Ajouté par {name}", { name: t.guest_name }) : tr("Playlist de la soirée");
       now.querySelectorAll(".meta > div").forEach((el) => { el.classList.remove("swap-in"); void el.offsetWidth; el.classList.add("swap-in"); });
     }
     const seq = ++coverSeq, url = t && t.image;
@@ -272,6 +316,7 @@ setInterval(renderProgress, 1000);
 
 function renderState(s) {
   renderNow(s);
+  watchQueue(s);
   $("queue").innerHTML = s.queue.map((t) =>
     `<li class="numbered"><span class="item"><span class="t">${esc(t.title)}</span><span class="a">${esc(t.artist)}</span></span>
      <span class="by">${esc(t.guest_name || "")}</span></li>`).join("");
@@ -293,16 +338,18 @@ async function join(e) {
   renderMe();
   refreshManifest();
   const r = data.add_result;
-  if (r) banner(r.ok ? ADDED : errorText(r.error, r.seconds_to_next), r.ok);
+  if (r) banner(r.ok ? addedText(r) : errorText(r.error, r.seconds_to_next), r.ok);
 }
 
 // ---- add: search results or a pasted link ------------------------------
+function addedText(r) { return r.approval ? TO_APPROVE : ADDED; }
+
 async function sendAdd(body, btn) {
   if (btn) btn.disabled = true;
   try {
     const { status, data } = await api("/api/add", body);
     if (status === 0) throw new Error();
-    banner(data.ok ? ADDED : errorText(data.error, data.seconds_to_next), !!data.ok);
+    banner(data.ok ? addedText(data) : errorText(data.error, data.seconds_to_next), !!data.ok);
     if (data.ok) clearSearch();
     else if (btn) btn.disabled = false;
   } catch (_) {
@@ -336,8 +383,8 @@ function onSearchInput() {
   if (LINK_RE.test(q)) { // a pasted link: one row to add it as is
     searchStatus("");
     $("results").innerHTML = `<li><div class="cover sm"></div>
-      <div class="item"><span class="t">Ajouter ce lien</span><span class="a">${esc(q)}</span></div>
-      <button class="plus" type="button" data-link="1" aria-label="Ajouter, 1 jeton">${ICON("plus")}</button></li>`;
+      <div class="item"><span class="t">${tr("Ajouter ce lien")}</span><span class="a">${esc(q)}</span></div>
+      <button class="plus" type="button" data-link="1" aria-label="${tr("Ajouter, 1 jeton")}">${ICON("plus")}</button></li>`;
     return;
   }
   if (q.length < 2) { $("results").innerHTML = ""; searchStatus(""); return; }
@@ -346,20 +393,20 @@ function onSearchInput() {
 
 async function search(q) {
   searchCtl = new AbortController();
-  searchStatus("Recherche");
+  searchStatus(tr("Recherche"));
   try {
     const src = searchSource ? "&source=" + searchSource : "";
     const r = await fetch("/api/search?q=" + encodeURIComponent(q) + src, { credentials: "same-origin", signal: searchCtl.signal });
     const data = await r.json().catch(() => ({}));
     if (q !== $("link").value.trim()) return; // typed on meanwhile
     if (!r.ok) { $("results").innerHTML = ""; searchStatus(errorText(data.error)); return; }
-    searchStatus(data.length ? "" : "Aucun résultat. Essaie avec l'artiste et le titre.");
+    searchStatus(data.length ? "" : tr("Aucun résultat. Essaie avec l'artiste et le titre."));
     $("results").innerHTML = data.map((t) => `<li>
       <div class="cover sm" style="${t.image ? `background-image:url('${esc(t.image)}')` : ""}"></div>
       <div class="item"><span class="t">${esc(t.title)}</span><span class="a">${esc(t.artist)}</span>
-        <span class="src">${esc(SOURCES[t.source] || t.source)}${t.duration_ms ? " · " + duration(t.duration_ms) : ""}</span></div>
-      ${t.queued ? `<button class="plus" type="button" disabled aria-label="Déjà dans la file">${ICON("check")}</button>`
-                 : `<button class="plus" type="button" data-uri="${esc(t.uri)}" aria-label="Ajouter ${esc(t.title)}, 1 jeton">${ICON("plus")}</button>`}
+        <span class="src">${esc(SOURCES[t.source] || t.source)}${t.duration_ms ? " · " + duration(t.duration_ms) : ""}${t.long ? " · " + tr("l'hôte devra accepter") : ""}</span></div>
+      ${t.queued ? `<button class="plus" type="button" disabled aria-label="${tr("Déjà dans la file")}">${ICON("check")}</button>`
+                 : `<button class="plus" type="button" data-uri="${esc(t.uri)}" aria-label="${esc(tr("Ajouter {title}, 1 jeton", { title: t.title }))}">${ICON("plus")}</button>`}
     </li>`).join("");
   } catch (e) {
     if (e.name !== "AbortError") searchStatus(MESSAGES.network());
@@ -396,7 +443,7 @@ async function paste() {
 
 function handleQuery() {
   const q = new URLSearchParams(location.search);
-  if (q.has("added")) banner(ADDED, true);
+  if (q.has("added")) banner(q.get("added") === "approval" ? TO_APPROVE : ADDED, true);
   if (q.has("error")) banner(errorText(q.get("error"), me && me.seconds_to_next), false);
   if (q.has("join")) {
     $("join-pending").classList.remove("hidden");
@@ -418,6 +465,7 @@ async function start() {
     onSearchInput(); // same text, new source
   });
   $("results").addEventListener("click", onResultClick);
+  $("mine").addEventListener("click", onMineClick);
   $("install-btn").addEventListener("click", onInstall);
   $("install-later").addEventListener("click", () => {
     cleanUrl();

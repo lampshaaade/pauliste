@@ -18,9 +18,10 @@ import time
 from dataclasses import replace
 from typing import Callable
 
+from .i18n import tr
 from .models import QueueItem
 from .mopidy import MopidyError, MopidyLoadError
-from .party import Party
+from .party import Party, _duplicate
 from .resolve import ResolveError, Resolver
 
 log = logging.getLogger(__name__)
@@ -92,6 +93,7 @@ class Player:
     async def tick(self) -> None:
         async with self._lock:
             await self._tick()
+            self.party.set_auto_next(self._reserve[0] if self._reserve else None)
 
     async def _tick(self) -> None:
         try:
@@ -206,13 +208,26 @@ class Player:
                 return wanted  # _play handles it when its turn comes
             wanted.append(item)
         self._check_fallback_version()
+        self._reserve = [i for i in self._reserve if not self._asked_by_guest(i)]
         if len(wanted) + len(self._reserve) < AHEAD and self.clock() >= self._reserve_retry_at:
-            item = await self._next_fallback()  # one per tick at most
-            if item:
+            item = await self._next_fallback()  # one per tick at most, unless a guest asked for the same
+            for _ in range(FALLBACK_TRIES):
+                if item is None or not self._asked_by_guest(item):
+                    break
+                item = await self._next_fallback()
+            if item and not self._asked_by_guest(item):
                 self._reserve.append(item)
             else:
                 self._reserve_retry_at = self.clock() + PLAN_RETRY_S
         return (wanted + self._reserve)[:AHEAD]
+
+    def _asked_by_guest(self, item: QueueItem) -> bool:
+        """The same song is playing or waiting for a guest: the playlist must not play it right after."""
+        tracks = [i.track for i in self.party.queue.ordered()]
+        now = self.party.now_playing
+        if now is not None and now.guest_id is not None:
+            tracks.append(now.track)
+        return any(_duplicate(item.track, t) for t in tracks)
 
     async def _sync(self, wanted: list[QueueItem]) -> None:
         """Make Mopidy's list match, touching only what changed."""
@@ -294,7 +309,7 @@ class Player:
                     item = replace(item, track=await self.resolver.to_youtube(item.track))
                 except ResolveError:
                     self.party.refund_failed(item)
-                    self.party.alert(f"Introuvable sur YouTube, passé : {item.track.title} — {item.track.artist}")
+                    self.party.alert(tr("Introuvable sur YouTube, passé : {track}", track=f"{item.track.title} — {item.track.artist}"))
                     self.current = None
                     self.party.set_now_playing(None)
                     return
@@ -342,7 +357,7 @@ class Player:
     def _report_failure(self, item: QueueItem) -> None:
         self.party.refund_failed(item)
         self.party.drop_play(item.id)
-        self.party.alert(f"Titre illisible, passé : {item.track.title} — {item.track.artist}")
+        self.party.alert(tr("Titre illisible, passé : {track}", track=f"{item.track.title} — {item.track.artist}"))
 
     def _fallback_sources(self) -> list[str]:
         """The host's playlists (host page) win over the FALLBACK_URIS setting."""

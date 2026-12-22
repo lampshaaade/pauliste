@@ -81,6 +81,7 @@ class Mixer:
         self._fade_total = 0  # frames; 0 = not fading
         self._fade_done = 0
         self._an_pos = 0.0  # resampling position for the spectrum, in input frames
+        self._trim = [1.0, 1.0]  # volume levelling: each deck's gain for the track it plays
 
     # ---- control ------------------------------------------------------
     @property
@@ -105,6 +106,13 @@ class Mixer:
         self._fade_total = max(1, round(seconds * RATE))
         self._fade_done = 0
         self._lead = self._fade_from
+
+    def set_trim(self, deck: int, gain: float) -> None:
+        """Gain of this deck's track (volume levelling), set before it is heard."""
+        self._trim[deck] = float(gain)
+
+    def trim(self, deck: int) -> float:
+        return self._trim[deck]
 
     def reset_level(self, deck: int) -> None:
         self._levels[deck].reset()
@@ -165,7 +173,7 @@ class Mixer:
         g0, g1 = self._gains(frames)
         if isinstance(g0, np.ndarray):
             g0, g1 = np.repeat(g0, CHANNELS), np.repeat(g1, CHANNELS)
-        mixed = decks[0] * g0 + decks[1] * g1
+        mixed = decks[0] * (g0 * self._trim[0]) + decks[1] * (g1 * self._trim[1])
         pcm = np.clip(np.rint(mixed), -32768, 32767).astype("<i2")
         self.out(pcm.tobytes())
         self._to_spectrum(pcm)

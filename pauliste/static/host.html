@@ -60,6 +60,15 @@
         <div class="label"><span>Fondu enchaîné</span><b><span id="fade-val"></span> s</b></div>
         <input id="fade" type="range" min="0" max="12" step="1" aria-label="Fondu enchaîné, en secondes">
       </div>
+      <div id="normalize-row" class="switch hidden">
+        <span>Même volume pour tous les titres <span class="small muted">dès le titre suivant</span></span>
+        <button id="normalize" class="secondary sm" type="button"></button>
+      </div>
+    </section>
+
+    <section id="approvals-section" class="section hidden">
+      <h2>Titres longs à valider</h2>
+      <table id="approvals"></table>
     </section>
 
     <section class="section">
@@ -99,6 +108,15 @@
         <div><label for="s-refill">Recharge, min</label><input id="s-refill" type="number" min="1" step="any"></div>
         <div><label for="s-cap">Maximum</label><input id="s-cap" type="number" min="1"></div>
         <button type="submit" class="full">Enregistrer</button>
+      </form>
+    </section>
+
+    <section class="section">
+      <h2>Durée des titres</h2>
+      <p class="small muted lead">Au-delà, un titre attend ton accord. 0 : pas de limite.</p>
+      <form id="length" class="row">
+        <input id="max-minutes" type="number" min="0" max="600" step="any" required aria-label="Durée maximale, en minutes">
+        <button type="submit" class="secondary">Enregistrer</button>
       </form>
     </section>
 
@@ -147,6 +165,7 @@
     </section>
   </div>
 </main>
+<script src="/i18n.js"></script>
 <script src="/static/host.js"></script>
 </body>
 </html>

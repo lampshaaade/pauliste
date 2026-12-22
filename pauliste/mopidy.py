@@ -141,6 +141,27 @@ class MopidyClient:
         added = await self.call("core.tracklist.add", uris=[uri])
         return added[0]["tlid"] if added else None
 
+    async def keep_after_current(self, uris: list[str]) -> None:
+        """Make these the tracks after the current one, for Mopidy-YouTube to download them ahead.
+        Single mode: Mopidy stops at the end of the current track and never plays them by itself."""
+        await self.call("core.tracklist.set_single", value=True)
+        current = await self.call("core.playback.get_current_tlid")
+        if current is None:
+            return
+        tl = await self.call("core.tracklist.get_tl_tracks") or []
+        at = next((n for n, t in enumerate(tl) if t["tlid"] == current), None)
+        if at is None:
+            return
+        after = tl[at + 1:]
+        same = 0
+        while same < min(len(after), len(uris)) and after[same]["track"]["uri"] == uris[same]:
+            same += 1
+        stale = [t["tlid"] for t in tl[:at]] + [t["tlid"] for t in after[same:]]
+        if stale:
+            await self.call("core.tracklist.remove", criteria={"tlid": stale})
+        if uris[same:]:
+            await self.call("core.tracklist.add", uris=uris[same:])
+
     async def dequeue(self, tlids: list[int]) -> None:
         if tlids:
             await self.call("core.tracklist.remove", criteria={"tlid": tlids})

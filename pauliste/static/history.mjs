@@ -5,8 +5,8 @@ const TZ = -new Date().getTimezoneOffset(); // minutes ahead of UTC
 // Windows cuts long mail addresses; phones take far more.
 const MAIL_MAX = /Android|iPhone|iPad/.test(navigator.userAgent) ? 12000 : 1900;
 const EMPTY = {
-  soiree: "Aucun titre joué pour l'instant. Ils arrivent ici dès qu'ils se terminent.",
-  likes: "Aucun like pour l'instant. Touche le cœur d'un titre joué pour le retrouver ici.",
+  soiree: tr("Aucun titre joué pour l'instant. Ils arrivent ici dès qu'ils se terminent."),
+  likes: tr("Aucun like pour l'instant. Touche le cœur d'un titre joué pour le retrouver ici."),
 };
 
 let data = { tracks: [], likes: [], evening: null };
@@ -37,35 +37,35 @@ async function post(path, body) {
 }
 
 const shown = () => (what === "likes" ? data.likes : data.tracks);
-const day = (at) => new Date(at * 1000).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
-const hour = (at) => new Date(at * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-const by = (t) => (t.guest_name ? "Ajouté par " + t.guest_name : t.playlist ? "Playlist " + t.playlist : "Playlist de secours");
+const day = (at) => new Date(at * 1000).toLocaleDateString(LOCALE, { weekday: "long", day: "numeric", month: "long" });
+const hour = (at) => new Date(at * 1000).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
+const by = (t) => (t.guest_name ? tr("Ajouté par {name}", { name: t.guest_name }) : t.playlist ? tr("Playlist {name}", { name: t.playlist }) : tr("Playlist de secours"));
 
 function row(t) {
-  const when = what === "likes" ? new Date(t.played_at * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short" }) + ", " + hour(t.played_at) : hour(t.played_at);
+  const when = what === "likes" ? new Date(t.played_at * 1000).toLocaleDateString(LOCALE, { day: "numeric", month: "short" }) + ", " + hour(t.played_at) : hour(t.played_at);
   return `<li>
     <div class="cover sm" style="${t.image ? `background-image:url('${esc(t.image)}')` : ""}"></div>
     <div class="item"><span class="t">${esc(t.title)}</span>
       <span class="a">${esc([t.artist, t.album].filter(Boolean).join(" · "))}</span>
       <span class="src">${esc(when)} · ${esc(by(t))}</span></div>
     ${data.guest ? `<button class="heart" type="button" data-like="${esc(t.id)}" aria-pressed="${t.liked}"
-      aria-label="J'aime ${esc(t.title)}"><svg class="ico"><use href="#i-heart"/></svg><span>${t.likes || ""}</span></button>` : ""}
+      aria-label="${esc(tr("J'aime {title}", { title: t.title }))}"><svg class="ico"><use href="#i-heart"/></svg><span>${t.likes || ""}</span></button>` : ""}
   </li>`;
 }
 
 function render() {
   const list = shown(), e = data.evening;
-  $("evening").textContent = e ? "Soirée du " + day(e.started_at) : "";
+  $("evening").textContent = e ? tr("Soirée du {day}", { day: day(e.started_at) }) : "";
   $("tracks").innerHTML = list.map(row).join("");
   $("empty").textContent = EMPTY[what];
   $("empty").classList.toggle("hidden", list.length > 0);
   $("export").classList.toggle("hidden", !list.length);
-  $("export-title").textContent = what === "likes" ? `Garder mes likes (${list.length})` : `Garder la liste de la soirée (${list.length})`;
+  $("export-title").textContent = what === "likes" ? tr("Garder mes likes ({n})", { n: list.length }) : tr("Garder la liste de la soirée ({n})", { n: list.length });
   const saved = what === "soiree" && e && e.playlist_url;
   $("saved").classList.toggle("hidden", !saved);
   if (saved) $("saved").href = saved;
   const partial = saved && !e.playlist_current; // tracks were played since the host saved it
-  $("saved-label").textContent = partial ? "Playlist YouTube, incomplète" : "Playlist YouTube de la soirée";
+  $("saved-label").textContent = partial ? tr("Playlist YouTube, incomplète") : tr("Playlist YouTube de la soirée");
   $("youtube").classList.toggle("hidden", (!!saved && !partial) || links.length > 0);
   for (const f of ["csv", "txt"]) $(f).href = `/api/export/${what}.${f}?tz=${TZ}`;
 }
@@ -90,7 +90,7 @@ async function load() {
     if (shown().map((t) => t.id).join() !== before) forgetLinks(); // made for the previous list
     render();
   } catch (_) {
-    if (n === loads) banner("Connexion perdue, réessaie.", false);
+    if (n === loads) banner(tr("Connexion perdue, réessaie."), false);
   }
 }
 
@@ -98,26 +98,26 @@ async function like(btn) {
   const id = btn.dataset.like, liked = btn.getAttribute("aria-pressed") !== "true";
   btn.setAttribute("aria-pressed", String(liked)); // at once; load() tells the truth right after
   const { status } = await post("/api/like", { id, liked });
-  if (status !== 200) banner(status === 429 ? "Doucement, réessaie dans une minute." : "Ce titre ne peut pas être liké.", false);
+  if (status !== 200) banner(status === 429 ? tr("Doucement, réessaie dans une minute.") : tr("Ce titre ne peut pas être liké."), false);
   await load();
 }
 
 async function prepare() {
   const btn = $("youtube"), label = btn.querySelector("span"), list = what;
   btn.disabled = true;
-  label.textContent = "Recherche des titres sur YouTube…";
+  label.textContent = tr("Recherche des titres sur YouTube…");
   const { status, data: d } = await post("/api/playlist", { what });
   btn.disabled = false;
-  label.textContent = "Préparer la playlist YouTube";
+  label.textContent = tr("Préparer la playlist YouTube");
   if (list !== what) return; // the other tab was opened meanwhile
-  if (status !== 200) { banner(status === 429 ? "Doucement, réessaie dans une minute." : "Impossible pour l'instant, réessaie.", false); return; }
+  if (status !== 200) { banner(status === 429 ? tr("Doucement, réessaie dans une minute.") : tr("Impossible pour l'instant, réessaie."), false); return; }
   links = d.pending ? [] : d.links; // not complete yet: the button stays, to go on
   $("links").innerHTML = d.links.map((l, i) => `<a href="${esc(l.url)}" target="_blank" rel="noopener"><button type="button" class="big">
-    Ouvrir dans YouTube${d.links.length > 1 ? `, partie ${i + 1}` : ""} (${l.count} titre${l.count > 1 ? "s" : ""})</button></a>`).join("");
+    ${d.links.length > 1 ? tr("Ouvrir dans YouTube, partie {part}", { part: i + 1 }) : tr("Ouvrir dans YouTube")} (${trn(l.count, "{n} titre", "{n} titres")})</button></a>`).join("");
   $("links").classList.toggle("hidden", !d.links.length);
   const notes = [];
-  if (d.pending) notes.push(`${d.pending} titre${d.pending > 1 ? "s" : ""} encore à chercher : touche de nouveau Préparer.`);
-  if (d.missing.length) notes.push("Introuvable sur YouTube : " + d.missing.map((m) => `${m.artist} – ${m.title}`).join(", ") + ".");
+  if (d.pending) notes.push(trn(d.pending, "{n} titre encore à chercher : touche de nouveau Préparer.", "{n} titres encore à chercher : touche de nouveau Préparer."));
+  if (d.missing.length) notes.push(tr("Introuvable sur YouTube : {list}.", { list: d.missing.map((m) => `${m.artist} – ${m.title}`).join(", ") }));
   $("yt-note").textContent = notes.join(" ");
   $("yt-note").classList.toggle("hidden", !notes.length);
   render();
@@ -126,7 +126,7 @@ async function prepare() {
 function message(max) {
   const list = shown().slice().reverse();
   const saved = what === "soiree" && data.evening.playlist_url;
-  const title = what === "likes" ? "Mes titres préférés, Pauliste" : `Pauliste, soirée du ${day(data.evening.started_at)}`;
+  const title = what === "likes" ? tr("Mes titres préférés, Pauliste") : tr("Pauliste, soirée du {day}", { day: day(data.evening.started_at) });
   return { title, text: messageText(title, list, links.length || !saved ? links : [{ url: saved }], max) };
 }
 

@@ -41,6 +41,8 @@ class Settings:
     audio_buffer_s: float = 1.5
     mopidy_url_b: str | None = None  # second Mopidy: crossfades between tracks
     audio_source_b: tuple[str, int] | None = None
+    ui_lang: str = "fr"  # interface language, see i18n.py
+    track_max_minutes: float = 10  # longer tracks wait for the host's approval (0 = no limit)
 
     def __post_init__(self) -> None:
         if not self.party_code:
@@ -76,4 +78,6 @@ class Settings:
             audio_buffer_s=float(e.get("AUDIO_BUFFER_S") or 1.5),
             mopidy_url_b=(e.get("MOPIDY_URL_B") or None),
             audio_source_b=_host_port(e.get("AUDIO_SOURCE_B")),
+            ui_lang=(e.get("UI_LANG") or "fr").strip().lower(),
+            track_max_minutes=float(e.get("TRACK_MAX_MINUTES") or 10),
         )

@@ -220,3 +220,37 @@ async def test_starting_a_youtube_track_may_take_longer_than_other_calls(client)
     assert waits["core.playback.play"] >= 45
     assert waits["core.tracklist.add"] >= 45
     assert waits["core.tracklist.clear"] == waits["core.playback.get_state"] == 10
+
+
+@respx.mock
+async def test_keep_after_current_only_changes_what_differs(client):
+    calls = []
+    tracks = [{"tlid": 1, "track": {"uri": "youtube:video:old"}},
+              {"tlid": 2, "track": {"uri": "youtube:video:now"}},
+              {"tlid": 3, "track": {"uri": "youtube:video:a"}},
+              {"tlid": 4, "track": {"uri": "youtube:video:gone"}}]
+    results = {"core.playback.get_current_tlid": 2, "core.tracklist.get_tl_tracks": tracks}
+
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append((body["method"], body["params"]))
+        return ok(results.get(body["method"]))
+
+    respx.post(RPC).mock(side_effect=handler)
+    await client.keep_after_current(["youtube:video:a", "youtube:video:b"])
+    assert calls[0] == ("core.tracklist.set_single", {"value": True})
+    assert ("core.tracklist.remove", {"criteria": {"tlid": [1, 4]}}) in calls
+    assert calls[-1] == ("core.tracklist.add", {"uris": ["youtube:video:b"]})
+
+
+@respx.mock
+async def test_keep_after_current_without_a_current_track_does_nothing(client):
+    methods = []
+
+    def handler(request):
+        methods.append(json.loads(request.content)["method"])
+        return ok(None)
+
+    respx.post(RPC).mock(side_effect=handler)
+    await client.keep_after_current(["youtube:video:a"])
+    assert methods == ["core.tracklist.set_single", "core.playback.get_current_tlid"]

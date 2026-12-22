@@ -27,6 +27,7 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
   directement depuis Spotify, Deezer ou YouTube (sur iPhone, avec un [raccourci](docs/ios-shortcut.md)).
 - Les jetons évitent qu'une seule personne monopolise la musique : 3 au départ, un de plus toutes les 20 minutes,
   5 au maximum. Un titre coûte un jeton.
+- Voir où en sont ses titres dans la file, et en retirer un : le jeton est rendu.
 - Liker le titre en cours ou un titre passé, revoir tout ce qui a été joué, et repartir avec la liste, même une fois
   la soirée fermée : playlist YouTube, mail prérempli, menu Partager, fichier CSV ou texte.
 - La file est équitable : les invités passent chacun leur tour, quel que soit le nombre de titres ajoutés.
@@ -36,8 +37,12 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
 - Pause, avance dans le titre, titre suivant, volume et durée du fondu. Un voyant indique quand le titre suivant est
   chargé : passer fait alors un fondu au lieu d'une coupure.
 - Retirer un titre (le jeton est rendu), donner ou retirer des jetons, bloquer un invité, fermer la soirée.
+- Les titres de plus de 10 minutes (mixes, albums entiers en une vidéo) attendent l'accord de l'hôte. La limite se règle.
+- Le même volume d'un titre à l'autre, pour les titres YouTube (il faut les deux lecteurs). Chacun est mesuré en entier
+  avant de passer : une intro douce reste douce.
 - L'historique des soirées passées, avec les mêmes exports.
-- Des playlists de secours prennent le relais quand la file est vide.
+- Des playlists de secours prennent le relais quand la file est vide. Leur prochain titre s'affiche partout, avec la
+  mention « Auto ».
 - Des avertissements si le serveur Subsonic est injoignable, si Spotify est déconnecté au démarrage ou si les
   cookies YouTube ont expiré.
 
@@ -114,6 +119,8 @@ dans `pauliste.env`.
 | Variable | Fichier | Par défaut | Rôle |
 |---|---|---|---|
 | `TOKENS_INITIAL`, `TOKENS_REFILL_MINUTES`, `TOKENS_CAP` | `pauliste.env` | 3, 20, 5 | Jetons de départ, minutes par jeton, maximum. Aussi sur `/host`. |
+| `UI_LANG` | `compose.yml` | fr | Langue de toutes les pages : `fr` ou `en`. Relancer `docker compose up -d` après un changement. |
+| `TRACK_MAX_MINUTES` | `pauliste.env` | 10 | Au-delà, un titre attend l'accord de l'hôte (0 = pas de limite). Sert au premier démarrage, puis se règle sur `/host`. |
 | `AUDIO_BUFFER_S` | `pauliste.env` | 1.5 | Réserve de son sur le laptop, en secondes. Plus = moins de coupures, plus de retard. |
 | `FALLBACK_URIS` | `pauliste.env` | vide | Playlists de secours au démarrage. Plus simple : les choisir sur `/host`. |
 | `SUBSONIC_URL`, `SUBSONIC_USER`, `SUBSONIC_PASSWORD` | **les deux** | vide | Serveur Subsonic, Navidrome ou gonic. `mopidy.env` pour la musique, `pauliste.env` pour les pochettes, les liens de partage et les avertissements. |

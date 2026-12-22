@@ -18,7 +18,7 @@ favourites and take the playlist home.
   <img src="docs/images/historique.png" alt="History page: past tracks, likes and exports" width="200">
 </p>
 
-The app itself is in French for now.
+The app speaks English and French: set `UI_LANG: en` in `compose.yml` (French is the default).
 
 ## What it does
 
@@ -26,8 +26,9 @@ The app itself is in French for now.
 
 - No account, no app store: scan the QR code, choose a nickname, search or paste a link.
 - Once added to the home screen, Pauliste shows up in the phone's share menu, to add a track straight from
-  Spotify, Deezer or YouTube (on iPhone, through a [shortcut](docs/ios-shortcut.md), guide in French).
+  Spotify, Deezer or YouTube (on iPhone, through a [shortcut](docs/ios-shortcut.en.md)).
 - Tokens keep one person from taking over: 3 to start, one more every 20 minutes, 5 at most. A track costs one.
+- See where your tracks are in the queue, and take one back: the token is returned.
 - Like the current track or any past one, browse everything played during the party, and take the list home, even
   after the party is closed: YouTube playlist, prefilled mail, share menu, CSV or text file.
 - The queue is fair: guests take turns, no matter who added the most tracks.
@@ -37,8 +38,11 @@ The app itself is in French for now.
 - Pause, seek, skip, volume and crossfade length. A light tells when the next track is loaded, so a skip fades
   instead of cutting.
 - Remove a track (the token is refunded), give or take tokens, block a guest, close the party.
+- Tracks over 10 minutes (mixes, whole albums in one video) wait for the host's approval. The limit can be changed.
+- Same volume from one track to the next, for YouTube tracks (needs the two players). Each one is measured as a whole
+  before it plays, so a soft intro stays soft.
 - History of past parties, with the same exports.
-- Backup playlists take over when the queue is empty.
+- Backup playlists take over when the queue is empty. Their next track is shown on every screen, marked "Auto".
 - Warnings when the Subsonic server is unreachable, Spotify is offline at startup or the YouTube cookies have expired.
 
 **On the TV**, on `/screen`
@@ -80,7 +84,7 @@ Fill in at least these in `pauliste.env`:
 | `COOKIE_SECRET` | A long random string: `python -c "import secrets;print(secrets.token_hex(32))"` |
 | `PUBLIC_URL` | The public HTTPS address, such as `https://pauliste.example.org`. |
 
-Then:
+In `compose.yml`, set `UI_LANG: en` for the pages in English. Then:
 
 ```bash
 docker compose up -d --build
@@ -103,8 +107,8 @@ To try it on one machine without HTTPS, set `PUBLIC_URL=http://localhost:8000` a
 
 ## Party time
 
-1. On the laptop plugged into the amp and the TV, open the address given on `/host` (under "Écran TV"), enter the
-   PIN and choose "Lancer le son". Put the browser in full screen.
+1. On the laptop plugged into the amp and the TV, open the address given on `/host` (under "TV screen"), enter the
+   PIN and choose "Start the sound". Put the browser in full screen.
 2. On `/host`, pick a backup playlist and a theme.
 3. Guests scan the QR code on the TV.
 
@@ -113,12 +117,14 @@ To try it on one machine without HTTPS, set `PUBLIC_URL=http://localhost:8000` a
 | Variable | File | Default | Purpose |
 |---|---|---|---|
 | `TOKENS_INITIAL`, `TOKENS_REFILL_MINUTES`, `TOKENS_CAP` | `pauliste.env` | 3, 20, 5 | Starting tokens, minutes per token, maximum. Also on `/host`. |
+| `UI_LANG` | `compose.yml` | fr | Language of all the pages: `en` or `fr`. Run `docker compose up -d` after a change. |
+| `TRACK_MAX_MINUTES` | `pauliste.env` | 10 | Longer tracks wait for the host's approval (0 = no limit). Used at first start, then set on `/host`. |
 | `AUDIO_BUFFER_S` | `pauliste.env` | 1.5 | Sound kept ahead on the laptop, in seconds. More means fewer dropouts and more delay. |
 | `FALLBACK_URIS` | `pauliste.env` | empty | Backup playlists at startup. Easier to choose on `/host`. |
 | `SUBSONIC_URL`, `SUBSONIC_USER`, `SUBSONIC_PASSWORD` | **both** | empty | Subsonic, Navidrome or gonic server. `mopidy.env` for the music, `pauliste.env` for covers, share links and warnings. |
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | `mopidy.env` | empty | Mopidy-Spotify credentials ([get them here](https://mopidy.com/ext/spotify/#authentication)). |
 | `YOUTUBE_CACHE_MB` | `mopidy.env` | 250 | YouTube cache per player, in MB (0 = no limit). The oldest downloads go first; the last 7 hours are always kept. |
-| `IOS_SHORTCUT_URL` | `pauliste.env` | empty | iPhone shortcut for sharing from Spotify or Deezer, see [docs/ios-shortcut.md](docs/ios-shortcut.md) (in French). |
+| `IOS_SHORTCUT_URL` | `pauliste.env` | empty | iPhone shortcut for sharing from Spotify or Deezer, see [docs/ios-shortcut.en.md](docs/ios-shortcut.en.md). |
 
 ### YouTube account (optional)
 
@@ -164,7 +170,7 @@ laptop + amp + TV ◄── sound + screen ──┘
 | Container | Role |
 |---|---|
 | `pauliste` | The web app (Python, FastAPI): guests, tokens, queue and pages. Mixes the two players and streams the result to the laptop. |
-| `mopidy`, `mopidy-b` | Two [Mopidy](https://mopidy.com) players (YouTube, Spotify, Subsonic) that take turns: one plays while the other loads the next track. Never exposed. |
+| `mopidy`, `mopidy-b` | Two [Mopidy](https://mopidy.com) players (YouTube, Spotify, Subsonic) that take turns: one plays while the other loads the next track. They also download the following YouTube tracks ahead and measure their loudness. Never exposed. |
 
 ## Development
 
@@ -178,6 +184,9 @@ uv run python scripts/dev_server.py --browser --decks   # same, with two players
 
 Without audio files in `data/demo-audio` (`.m4a`, `.mp3`, `.opus`), the demo is silent and sped up.
 With `--browser`, only the `/screen` page makes sound.
+
+To add a language, copy `pauliste/locales/en.json`, translate the values, and set `UI_LANG` to the file's name. The
+tests list missing texts.
 
 ## Licence and credits
 

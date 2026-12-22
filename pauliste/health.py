@@ -9,12 +9,13 @@ from pathlib import Path
 
 import httpx
 
+from .i18n import tr
 from .resolve import SubsonicCreds, subsonic_params
 
 log = logging.getLogger(__name__)
 
 CHECK_EVERY_S = 60
-TEXTS = {
+TEXTS = {  # translated when shown
     "subsonic_down": "La bibliothèque (gonic) ne répond pas : recherches et playlists de secours gonic indisponibles",
     "subsonic_login": "La bibliothèque (gonic) refuse l'identifiant : vérifie SUBSONIC_USER et SUBSONIC_PASSWORD",
     "spotify_offline": "Spotify est déconnecté : ses recherches et playlists sont vides. Nouvel essai chaque minute ; si ça dure, vérifie les identifiants Spotify",
@@ -30,7 +31,7 @@ class Health:
         self._problems: dict[str, float] = {}  # id -> since
 
     def warnings(self) -> list[dict]:
-        return [{"id": k, "text": TEXTS[k], "since": since} for k, since in sorted(self._problems.items(), key=lambda kv: kv[1])]
+        return [{"id": k, "text": tr(TEXTS[k]), "since": since} for k, since in sorted(self._problems.items(), key=lambda kv: kv[1])]
 
     async def check(self) -> None:
         found: dict[str, float] = {}

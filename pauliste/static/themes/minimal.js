@@ -27,7 +27,7 @@
         <div class="by" data-f="by"></div>
       </div>
       <div class="next"><span class="kicker">Ensuite</span><ol data-f="queue"></ol><span data-f="empty">rien pour l'instant</span></div>`,
-    item(q) { return `<li><b>${esc(q.title)}</b> · ${esc(q.artist)}</li>`; },
+    item(q) { return `<li><b>${esc(q.title)}</b> · ${esc(q.artist)}${q.auto ? ` · ${esc(q.guest_name)}` : ""}</li>`; },
     draw(ctx, w, h, viz) {
       ctx.clearRect(0, 0, w, h);
       const pts = mirrored(viz.levels), y0 = h * 0.82, amp = h * 0.05, left = w * 0.08, span = w * 0.84;

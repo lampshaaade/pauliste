@@ -136,8 +136,8 @@
     onState(s) {
       this._swap(s);
       if (!s.now_playing) { // the engine shows the app name: already in the corner here
-        document.querySelectorAll('.theme-pauliste [data-f="title"]').forEach((el) => { el.textContent = "Rien ne joue pour l'instant"; });
-        document.querySelectorAll('.theme-pauliste [data-f="artist"]').forEach((el) => { el.textContent = "Scanne le code pour ajouter le premier titre"; });
+        document.querySelectorAll('.theme-pauliste [data-f="title"]').forEach((el) => { el.textContent = tr("Rien ne joue pour l'instant"); });
+        document.querySelectorAll('.theme-pauliste [data-f="artist"]').forEach((el) => { el.textContent = tr("Scanne le code pour ajouter le premier titre"); });
       }
       // "ajouté par Yann" from the engine, in sentence case here
       document.querySelectorAll('.theme-pauliste [data-f="by"]').forEach((el) => {

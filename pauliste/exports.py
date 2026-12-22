@@ -12,6 +12,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from .history import History
+from .i18n import tr
 from .models import Track
 from .mopidy import MopidyError
 from .resolve import ResolveError, Resolver
@@ -56,7 +57,7 @@ def local_time(at: float, offset_min: int) -> datetime:
 
 
 def added_by(row: dict) -> str:
-    return row["guest_name"] or (f"Playlist : {row['playlist']}" if row["playlist"] else "Playlist de secours")
+    return row["guest_name"] or (tr("Playlist : {name}", name=row["playlist"]) if row["playlist"] else tr("Playlist de secours"))
 
 
 def _cell(value) -> str:

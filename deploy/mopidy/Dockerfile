@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 RUN apt-get update && apt-get install -y --no-install-recommends \
         "mopidy=4.*" mopidy-spotify gst-plugin-spotify gstreamer1.0-tools \
         gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav \
-        gstreamer1.0-alsa alsa-utils \
+        gstreamer1.0-alsa alsa-utils ffmpeg \
         python3-pip python3-setuptools python3-pkg-resources \
     && rm -rf /var/lib/apt/lists/*
 # Subidy 1.2.0 only exists as an old .egg that pip cannot install; ytmusicapi: YouTube search
@@ -33,7 +33,7 @@ RUN python3 -c "import mopidy_spotify.backend, mopidy_youtube.backend, mopidy_yo
     && gst-inspect-1.0 spotifyaudiosrc > /dev/null && gst-inspect-1.0 tcpserversink > /dev/null
 COPY mopidy.conf.template /etc/mopidy/mopidy.conf.template
 COPY entrypoint.sh /entrypoint.sh
-COPY cache_trim.py logwatch.py /usr/local/bin/
+COPY cache_trim.py logwatch.py loudness.py /usr/local/bin/
 RUN chmod +x /entrypoint.sh && useradd -m -G audio player \
     && mkdir -p /var/lib/mopidy/data /var/lib/mopidy/cache /var/lib/pauliste-status \
     && chown -R player /var/lib/mopidy /var/lib/pauliste-status

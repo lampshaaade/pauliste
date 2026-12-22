@@ -3,7 +3,7 @@
 /** One line per track, the playlist links first. Whole lines are left out past `max` encoded characters. */
 export function messageText(heading, tracks, links, max = Infinity) {
   const head = [heading, ""];
-  links.forEach((l, i) => head.push(`Playlist YouTube${links.length > 1 ? ` ${i + 1}/${links.length}` : ""} : ${l.url}`));
+  links.forEach((l, i) => head.push(tr("Playlist YouTube{part} : {url}", { part: links.length > 1 ? ` ${i + 1}/${links.length}` : "", url: l.url })));
   if (links.length) head.push("");
   const size = (s) => encodeURIComponent(s).length;
   let text = head.join("\r\n") + "\r\n", used = size(text), n = 0;
@@ -15,7 +15,7 @@ export function messageText(heading, tracks, links, max = Infinity) {
     n++;
   }
   const rest = tracks.length - n;
-  return rest ? text + `… et ${rest} autre${rest > 1 ? "s" : ""}\r\n` : text;
+  return rest ? text + trn(rest, "… et {n} autre", "… et {n} autres") + "\r\n" : text;
 }
 
 export function mailto(subject, body) {

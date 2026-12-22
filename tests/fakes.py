@@ -23,6 +23,7 @@ class FakeMopidy:
         self.tracklist: list[tuple[int, str]] = []
         self.tlid: int | None = None  # current entry of the tracklist
         self._tlids = 0
+        self.single = False  # stops at the end of the current track
         self.played: list[str] = []
         self.volume = 50
         self.lookups: list[str] = []
@@ -74,6 +75,16 @@ class FakeMopidy:
         self.tracklist.append((self._tlids, uri))
         return self._tlids
 
+    async def keep_after_current(self, uris: list[str]) -> None:
+        self._check()
+        self.single = True
+        at = next((n for n, (t, _) in enumerate(self.tracklist) if t == self.tlid), None)
+        if at is None:
+            return
+        self.tracklist = self.tracklist[at:at + 1]
+        for uri in uris:
+            await self.enqueue(uri, force=True)
+
     async def dequeue(self, tlids: list[int]) -> None:
         self._check()
         self.tracklist = [e for e in self.tracklist if e[0] not in tlids]
@@ -96,6 +107,8 @@ class FakeMopidy:
     @property
     def ahead(self) -> list[str]:
         """What Mopidy would play after the current track."""
+        if self.single:
+            return []
         ids = [i for i, _ in self.tracklist]
         return [u for _, u in self.tracklist[ids.index(self.tlid) + 1 if self.tlid in ids else 0:]]
 
@@ -183,6 +196,10 @@ class FakeMixer:
         self.live = 0
         self.fading = False
         self.quiet_decks: set[int] = set()
+        self.trims = [1.0, 1.0]  # volume levelling, not in calls: most tests do not look at it
+
+    def set_trim(self, deck: int, gain: float) -> None:
+        self.trims[deck] = gain
 
     def set_live(self, deck: int) -> None:
         self.calls.append(("live", deck))

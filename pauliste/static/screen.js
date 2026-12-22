@@ -94,7 +94,7 @@ function applyTheme(id) {
   theme = THEMES[id];
   $("theme-style").textContent = theme.css || "";
   document.body.className = "theme-" + id;
-  $("root").innerHTML = theme.html;
+  $("root").innerHTML = trHtml(theme.html);
   const slot = document.querySelector("[data-viz]");
   (slot || document.body).appendChild(canvas);
   canvas.style.zIndex = theme.overlay ? "2" : "";
@@ -120,7 +120,7 @@ function render(s) {
   fill("bg", (el) => { el.style.backgroundImage = img || "none"; });
   fill("title", (el) => { el.textContent = t ? t.title : "Pauliste"; });
   fill("artist", (el) => { el.textContent = t ? t.artist : ""; });
-  fill("by", (el) => { el.textContent = t ? (t.guest_name ? `ajouté par ${t.guest_name}` : "playlist de la soirée") : ""; });
+  fill("by", (el) => { el.textContent = t ? (t.guest_name ? tr("ajouté par {name}", { name: t.guest_name }) : tr("playlist de la soirée")) : ""; });
   fill("duration", (el) => { el.textContent = t && t.duration_ms ? mmss(t.duration_ms / 1000) : "0:00"; });
   const max = theme.queueLength || 5;
   const next = s.queue.slice(0, max);
@@ -165,10 +165,10 @@ function listenEvents() {
 
 // ---- sound of the party on this laptop ----------------------------------
 const SOUND_TEXT = {
-  idle: ["Cet ordinateur joue la musique de la soirée ?", "🔊 Lancer le son"],
-  busy: ["Un autre appareil joue déjà le son.", "Prendre la main"],
-  replaced: ["Le son est passé sur un autre appareil.", "Reprendre le son"],
-  failed: ["Le son n'a pas pu démarrer.", "Réessayer"],
+  idle: [tr("Cet ordinateur joue la musique de la soirée ?"), tr("🔊 Lancer le son")],
+  busy: [tr("Un autre appareil joue déjà le son."), tr("Prendre la main")],
+  replaced: [tr("Le son est passé sur un autre appareil."), tr("Reprendre le son")],
+  failed: [tr("Le son n'a pas pu démarrer."), tr("Réessayer")],
 };
 let soundMode = "idle";
 
@@ -195,7 +195,7 @@ async function startSound() {
   const fullscreen = document.documentElement.requestFullscreen?.().catch(() => {}); // needs the click, so first
   if (!pin.hidden) {
     const r = await fetch("/api/player/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: pin.value }) }).catch(() => null);
-    if (!r || !r.ok) return fail(!r ? "Le serveur ne répond pas." : r.status === 429 ? "Trop d'essais, attends une minute." : "Mauvais PIN.");
+    if (!r || !r.ok) return fail(!r ? tr("Le serveur ne répond pas.") : r.status === 429 ? tr("Trop d'essais, attends une minute.") : tr("Mauvais PIN."));
     pin.value = "";
     pin.hidden = true;
   }

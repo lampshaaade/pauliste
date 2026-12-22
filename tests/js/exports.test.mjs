@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import "../../pauliste/static/i18n.js"; // French, as without a server
 import { mailto, messageText } from "../../pauliste/static/exports.mjs";
 
 const T = Array.from({ length: 80 }, (_, i) => ({ artist: "Éric & Cie", title: `Été ${i}` }));

@@ -38,5 +38,9 @@ envsubst < "$MOPIDY_TEMPLATE" > "$MOPIDY_DIR/mopidy.conf"
 if [ "$YOUTUBE_CACHE_MB" != 0 ]; then
   ( while :; do python3 /usr/local/bin/cache_trim.py "$MOPIDY_DIR/cache/youtube" "$YOUTUBE_CACHE_MB" || true; sleep 600; done ) >&2 &
 fi
+# Loudness of the downloaded tracks, for Pauliste's volume levelling (it mixes the sound in browser mode only).
+if [ "$AUDIO_OUTPUT" = browser ]; then
+  python3 /usr/local/bin/loudness.py "$MOPIDY_DIR/cache/youtube" "${STATUS_DIR:-/var/lib/pauliste-status}/loudness" >&2 &
+fi
 # Mopidy runs under a watch that tells Pauliste about expired YouTube cookies.
 exec python3 "${LOGWATCH:-/usr/local/bin/logwatch.py}" mopidy --config "$MOPIDY_DIR/mopidy.conf"

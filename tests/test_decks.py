@@ -1,3 +1,4 @@
+import asyncio
 import random
 
 import httpx
@@ -653,3 +654,124 @@ async def test_next_status_while_loading(env):
     await e.start()
     e.player._idle_ready = False  # B still loading
     assert e.player.next_status()["ready"] is False
+
+
+# ---- volume levelling ------------------------------------------------------------
+class Gains:
+    def __init__(self, gains):
+        self.gains = gains
+
+    def gain(self, track):
+        return self.gains.get(track.uri, 1.0)
+
+
+async def test_each_track_gets_its_gain_before_it_is_heard(env):
+    e = env
+    e.player.loudness = Gains({T[0].uri: 0.5, T[1].uri: 1.5})
+    await prepared(e)
+    assert e.mixer.trims[0] == 0.5  # first track, cut in on deck A
+    assert e.mixer.trims[1] == 1.0  # B waits: its gain is looked up when it fades in
+    e.player.loudness.gains[T[1].uri] = 1.8  # measured meanwhile
+    await e.tick(e.a, 94000)
+    assert e.fades() == [("fade", 1, 6.0)]
+    assert e.mixer.trims == [0.5, 1.8]
+
+
+async def test_levelling_off_plays_tracks_as_they_are(env):
+    e = env
+    e.player.loudness = Gains({T[0].uri: 0.5, T[1].uri: 1.5})
+    e.party.set_normalize(False)
+    await prepared(e)
+    await e.tick(e.a, 94000)
+    assert e.mixer.trims == [1.0, 1.0]
+
+
+# ---- tracks after the next one, downloaded ahead ------------------------------------
+async def settle():
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+
+async def test_queued_tracks_go_ahead_to_the_deck_that_will_play_them(env):
+    e = env
+    e.party.join("a", "A")
+    e.party.tokens.grant(e.party.guest("a").id, 5)
+    await e.add(*T)
+    await e.start()
+    await e.tick(e.a, 1000)  # T2 ready on B
+    await settle()
+    after = lambda deck: [uri for _, uri in deck.tracklist[1:]]  # noqa: E731
+    assert after(e.a) == [T[2].uri, T[4].uri]  # A plays the one after B's, then every other
+    assert after(e.b) == [T[3].uri]
+    assert e.a.single and e.b.single  # Mopidy stops at the end of its track, never plays them itself
+    assert len(e.party.queue) == 4  # nothing taken from the queue
+
+
+async def test_nothing_is_loaded_ahead_close_to_a_fade(env):
+    e = env
+    e.party.join("a", "A")
+    e.party.tokens.grant(e.party.guest("a").id, 5)
+    await e.add(*T)
+    await e.start()
+    await e.tick(e.a, 50000)  # B ready, but 50 s left: too close to the fade for Mopidy to be slow
+    await settle()
+    assert e.b.state_value == "paused"
+    assert [uri for _, uri in e.a.tracklist[1:]] == [] and [uri for _, uri in e.b.tracklist[1:]] == []
+
+
+# ---- the next backup track is shown ----------------------------------------------------
+async def test_next_backup_track_is_shown_as_auto_until_a_guest_adds_one(env):
+    e = env
+    e.party.add_fallback("subidy:playlist:fb", "FB", 1)
+    await e.add(T[0])
+    await e.start()
+    for state in (e.party.public_state(), e.party.host_state()):
+        assert [(q["title"], q["guest_name"], q["auto"]) for q in state["queue"]] == [("Secours", "Auto", True)]
+    assert len(e.party.queue) == 0  # shown, not queued
+    await e.add(T[1])
+    assert [q["guest_name"] for q in e.party.public_state()["queue"]] == ["A"]  # the guest goes first
+
+
+async def test_backup_track_playing_is_not_also_shown_next(env):
+    e = env
+    e.party.add_fallback("subidy:playlist:fb", "FB", 1)
+    await e.start()
+    await e.tick(e.a, 1000)
+    now, queue = e.party.now_playing, e.party.public_state()["queue"]
+    assert now.track == FB and len(queue) == 1 and queue[0]["id"] != now.id
+    e.party.set_auto_next(now)  # just started, the next tick has not looked yet
+    assert e.party.public_state()["queue"] == []
+    e.party.set_closed(True)
+    assert e.party.public_state()["queue"] == []
+
+
+async def test_guest_adding_the_announced_backup_track_does_not_play_it_twice(env):
+    e = env
+    e.a.playlists["youtube:playlist:p"] = [T[2].uri, T[3].uri]
+    e.party.add_fallback("youtube:playlist:p", "P", 2)
+    await e.add(T[0])
+    await e.start()
+    shown = e.party.public_state()["queue"][0]["title"]
+    same = next(t for t in T if t.title == shown)
+    await e.add(same)
+    for pos in (56000, 56250, 56500, 94000):
+        await e.tick(e.a, pos)
+    assert e.party.now_playing.track == same and e.party.now_playing.guest_id
+    await e.tick(e.b, 1000)
+    e.mixer.fading = False
+    await e.tick(e.b, 2000)
+    await e.tick(e.b, 3000)
+    assert [q["title"] for q in e.party.public_state()["queue"]] not in ([], [same.title])
+
+
+async def test_a_one_track_playlist_still_plays_after_a_guest_chose_that_track(env):
+    e = env
+    e.a.playlists["youtube:playlist:p"] = [T[0].uri]
+    e.party.add_fallback("youtube:playlist:p", "P", 1)
+    await e.add(T[0])
+    await e.start()
+    await e.tick(e.a, 50000)
+    assert e.party.public_state()["queue"] == []
+    e.a.state_value = "stopped"
+    await e.tick(e.a, 100000)
+    assert e.party.now_playing.track == T[0] and e.party.now_playing.guest_id is None

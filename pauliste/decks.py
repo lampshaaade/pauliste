@@ -10,9 +10,11 @@ playlists and the refunds work as in Player, from which this class inherits.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import replace
 
+from .i18n import tr
 from .models import QueueItem
 from .mopidy import MopidyBusy, MopidyError, MopidyLoadError
 from .player import END_TOLERANCE_MS, START_TIMEOUT_S, STALL_TIMEOUT_S, Player
@@ -21,6 +23,9 @@ from .resolve import ResolveError
 log = logging.getLogger(__name__)
 
 QUIET_WINDOW_MS = 20000  # a quiet end is looked for in the last 20 s
+PREFETCH = 4  # queued tracks after the prepared one that the decks download ahead (two each)
+PREFETCH_EVERY_S = 10
+PREFETCH_QUIET_MS = 60000  # Mopidy is slow while it adds tracks: never this close to a fade
 CUT_MS = 250  # fade 0: switch this close to the end (one tick)
 SKIP_FADE_MAX_S = 3.0  # a skip fades like the setting, but never slower than this
 DOWN_RETRY_S = 30  # an unreachable deck is tried again after this long
@@ -63,8 +68,11 @@ class DeckPlayer(Player):
         return {"id": item.id, "title": item.track.title, "artist": item.track.artist,
                 "ready": self._idle_ready, "fading": self._fading_from is not None}
 
-    def __init__(self, party, decks: list, mixer, resolver, fallback_uris, **kw):
+    def __init__(self, party, decks: list, mixer, resolver, fallback_uris, loudness=None, **kw):
         super().__init__(party, decks[0], resolver, fallback_uris, **kw)
+        self.loudness = loudness  # volume levelling, None = off
+        self._prefetch_at = 0.0
+        self._prefetch_task = None
         self.deck_clients = decks
         self.mixer = mixer
         self.live = 0
@@ -180,6 +188,7 @@ class DeckPlayer(Player):
         ended = state == "stopped"
         remaining = None if duration is None else duration - max(pos, self._last_pos)
         await self._prepare(remaining)
+        self._prefetch_soon(remaining)
         if self._fading_from is None and self._idle_ready and self._time_to_fade(remaining, ended):
             await self._fade(self.party.fade_s)
             return
@@ -285,8 +294,8 @@ class DeckPlayer(Player):
 
     def _mark_down(self, deck: int) -> None:
         if deck not in self._down:
-            also = " ; recherche et playlists passent par l'autre platine" if deck == 0 else ""
-            self.party.alert(f"Platine {deck + 1} injoignable : pas de fondu enchaîné{also}")
+            self.party.alert(tr("Platine 1 injoignable : pas de fondu enchaîné ; recherche et playlists passent par l'autre platine")
+                             if deck == 0 else tr("Platine {n} injoignable : pas de fondu enchaîné", n=deck + 1))
         self._down[deck] = self.clock() + DOWN_RETRY_S
 
     async def _wanted_next(self) -> QueueItem | None:
@@ -297,9 +306,45 @@ class DeckPlayer(Player):
         self._idle_item = None
         self._idle_ready = False
 
+    def _level(self, deck: int, item: QueueItem) -> None:
+        """Volume levelling: the gain of this track, set before it is heard. Looked up at the last
+        moment, so a track measured while it waited on the idle deck is levelled too."""
+        on = self.loudness is not None and self.party.normalize
+        self.mixer.set_trim(deck, self.loudness.gain(item.track) if on else 1.0)
+
+    # ---- tracks after the next one: downloaded ahead --------------------
+    def _prefetch_soon(self, remaining: int | None) -> None:
+        """The decks alternate: the track after the prepared one will play on the live deck, the
+        one after on the idle deck, and so on. Each deck gets its share in its Mopidy tracklist,
+        behind the track it holds: Mopidy-YouTube downloads them ahead, and the levelling
+        measures them before their turn. Mopidy is slow while it adds tracks, so this runs on
+        its own, and never near a fade."""
+        if self._prefetch_task is not None and not self._prefetch_task.done():
+            return
+        if self.clock() < self._prefetch_at or self._fading_from is not None:
+            return
+        if remaining is None or remaining < PREFETCH_QUIET_MS or not self._idle_ready:
+            return
+        self._prefetch_at = self.clock() + PREFETCH_EVERY_S
+        skip = self._idle_item.id if self._idle_item else None
+        uris = [i.track.uri for i in self.party.queue.ordered()
+                if i.id != skip and i.track.source == "youtube"][:PREFETCH]
+        plan = {self.live: uris[0::2], self.idle: uris[1::2]}
+        self._prefetch_task = asyncio.get_running_loop().create_task(self._prefetch(plan))
+
+    async def _prefetch(self, plan: dict[int, list[str]]) -> None:
+        for deck, uris in plan.items():
+            if deck in self._down:
+                continue
+            try:
+                await self._deck(deck).keep_after_current(uris)
+            except MopidyError:
+                log.info("deck %d: tracks after the current one not loaded ahead", deck + 1, exc_info=True)
+
     async def _fade(self, seconds: float) -> None:
         item, new, old = self._idle_item, self.idle, self.live
         assert item is not None
+        self._level(new, item)
         await self._deck(new).resume()
         self.mixer.reset_level(new)
         self.mixer.crossfade(new, seconds)
@@ -334,7 +379,7 @@ class DeckPlayer(Player):
                     item = replace(item, track=await self.resolver.to_youtube(item.track))
                 except ResolveError:
                     self.party.refund_failed(item)
-                    self.party.alert(f"Introuvable sur YouTube, passé : {item.track.title} — {item.track.artist}")
+                    self.party.alert(tr("Introuvable sur YouTube, passé : {track}", track=f"{item.track.title} — {item.track.artist}"))
                     self.current = None
                     self.party.set_now_playing(None)
                     return
@@ -342,12 +387,14 @@ class DeckPlayer(Player):
             self.party.set_now_playing(item)
             if self._idle_item is not None and self._idle_item.id == item.id:
                 new = self.idle  # already on the idle deck: start it over
+                self._level(new, item)
                 await self._deck(new).seek(0)
                 await self._deck(new).resume()
             else:
                 new = self.live
                 if self._idle_item is not None:
                     await self._deck(self.idle).stop()
+                self._level(new, item)
                 await self._deck(new).load_and_play(item.track.uri)
             if self._fading_from is not None and self._fading_from != new:
                 await self._deck(self._fading_from).stop()
