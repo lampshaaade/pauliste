@@ -99,6 +99,7 @@ class Party:
         self.approvals: list[QueueItem] = []  # too long: paid for, waiting for the host
         self.failed: list[tuple[QueueItem, str | None]] = []  # could not be played, and why: for their guests
         self.radio = False  # web radio: anyone with its link keeps the music playing
+        self.tight = False  # skip silent starts, fade before the end dies away (two decks)
         self.normalize = True  # same loudness from one track to the next (two decks)
         self.save_delay = save_delay  # snapshots grouped: at most one write per save_delay
         self._save_timer: asyncio.TimerHandle | None = None
@@ -243,6 +244,10 @@ class Party:
 
     def set_max_minutes(self, minutes: float) -> None:
         self.max_minutes = max(0.0, float(minutes))
+        self._changed()
+
+    def set_tight(self, on: bool) -> None:
+        self.tight = bool(on)
         self._changed()
 
     def set_normalize(self, on: bool) -> None:
@@ -485,6 +490,7 @@ class Party:
             "fade_s": self.fade_s,
             "max_minutes": self.max_minutes,
             "normalize": self.normalize,
+            "tight": self.tight,
         }
         return state
 
@@ -546,6 +552,7 @@ class Party:
             "max_minutes": self.max_minutes,
             "approvals": [i.to_dict() for i in self.approvals],
             "normalize": self.normalize,
+            "tight": self.tight,
             "radio": self.radio,
             "failed": [[i.to_dict(), why] for i, why in self.failed],
         }
@@ -570,5 +577,6 @@ class Party:
         party.approvals = [QueueItem.from_dict(x) for x in d.get("approvals", [])]
         party.failed = [(QueueItem.from_dict(x), why) for x, why in d.get("failed", [])]
         party.normalize = bool(d.get("normalize", True))
+        party.tight = bool(d.get("tight", False))
         party.radio = bool(d.get("radio", False))
         return party

@@ -812,6 +812,11 @@ def create_app(
         party.set_normalize(bool(body.get("on", True)))
         return {"ok": True}
 
+    @app.post("/api/host/tight", dependencies=[host])
+    async def host_tight(body: dict = Body(...)):
+        party.set_tight(bool(body.get("on", True)))
+        return {"ok": True}
+
     @app.post("/api/host/fade", dependencies=[host])
     async def host_fade(body: dict = Body(...)):
         seconds = body.get("seconds")

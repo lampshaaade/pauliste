@@ -69,7 +69,7 @@ h2 { font-size: 15px; line-height: 20px; font-weight: 500; color: var(--text-2);
 .card-head h2 { margin: 0; }
 .card-head a { display: inline-flex; align-items: center; gap: 6px; margin: -12px 0; min-height: 44px; color: var(--text-2); font-size: 14px; text-decoration: none; }
 .card-head a:hover { color: var(--text); }
-.section .lead { margin: -4px 0 12px; }
+.section .lead, .group .lead { margin: -4px 0 12px; }
 
 p { margin: 0 0 12px; }
 
@@ -266,6 +266,26 @@ button.heart[aria-pressed="true"] .ico { color: var(--accent); fill: currentColo
 .guide { margin-top: 12px; color: var(--text-2); font-size: 14px; line-height: 20px; }
 .guide b { color: var(--text); font-weight: 500; }
 .guide .stack { margin-top: 12px; }
+
+/* ---- host settings, folded by theme -------------------------------------- */
+.group { margin-top: 32px; }
+.group > h2 { margin: 0 4px 8px; }
+.folds { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.fold + .fold { border-top: 1px solid var(--line); }
+.fold summary { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 16px; cursor: pointer; list-style: none; }
+.fold summary::-webkit-details-marker { display: none; }
+.fold summary:focus-visible { outline: 2px solid var(--text); outline-offset: -3px; border-radius: 14px; }
+.fold .name { flex: none; max-width: 70%; font-weight: 500; }
+.fold .sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 14px; color: var(--muted); }
+.fold .sum.warn { color: var(--err); }
+.fold .chev { flex: none; color: var(--muted); transition: transform .2s var(--ease); }
+.fold[open] .chev { transform: rotate(180deg); }
+.fold .body { padding: 4px 16px 20px; }
+.fold .body > :first-child { margin-top: 0; }
+.fold h3 { margin: 24px 0 8px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--text-2); }
+#guests td:first-child { width: 100%; max-width: 0; }
+#guests .item > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) { .fold summary:hover { background: var(--raised); } }
 
 /* ---- host tables -------------------------------------------------------- */
 table { width: 100%; border-collapse: collapse; }

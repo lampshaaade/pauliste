@@ -41,6 +41,8 @@ The app speaks English and French: set `UI_LANG: en` in `compose.yml` (French is
 - Tracks over 10 minutes (mixes, whole albums in one video) wait for the host's approval. The limit can be changed.
 - Same volume from one track to the next (needs the two players). Each one is measured as a whole
   before it plays, so a soft intro stays soft.
+- Skip silence between tracks, on or off at any time: an empty start is skipped (10 s at most), and the crossfade comes
+  before the end dies away (15 s at most).
 - History of past parties, with the same exports.
 - A statistics page, `/stats`: one party per panel, swipe to change, and the figures of all parties.
 - Publish a finished party as a playlist on a Gerbeur site (see [Exporting playlists](#exporting-playlists)).

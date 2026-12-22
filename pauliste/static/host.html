@@ -18,6 +18,7 @@
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3v18l15-9z"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></symbol>
 </svg>
 <main>
@@ -56,14 +57,6 @@
         <div class="label"><span>Volume</span><b id="vol-val"></b></div>
         <input id="volume" type="range" min="0" max="100" step="1" aria-label="Volume">
       </div>
-      <div id="fade-row" class="slider hidden">
-        <div class="label"><span>Fondu enchaîné</span><b><span id="fade-val"></span> s</b></div>
-        <input id="fade" type="range" min="0" max="12" step="1" aria-label="Fondu enchaîné, en secondes">
-      </div>
-      <div id="normalize-row" class="switch hidden">
-        <span>Même volume pour tous les titres <span class="small muted">dès le titre suivant</span></span>
-        <button id="normalize" class="secondary sm" type="button"></button>
-      </div>
     </section>
 
     <section id="approvals-section" class="section hidden">
@@ -77,120 +70,171 @@
       <p id="queue-empty" class="small muted">Vide, la playlist de secours prend le relais</p>
     </section>
 
-    <section class="section">
-      <h2>Invités</h2>
-      <table id="guests"></table>
-    </section>
-
-    <section class="section">
-      <h2>Playlist de secours</h2>
-      <p class="small muted lead">Joue quand la file est vide. Les playlists Spotify passent par YouTube.</p>
-      <table id="fallback"></table>
-      <p id="fallback-empty" class="small warn">Aucune playlist : silence quand la file est vide</p>
-      <div class="stack add-playlist">
-        <div id="fallback-sources" class="sources hidden" role="group" aria-label="Filtrer mes playlists par source"></div>
-        <form id="fallback-pick" class="row">
-          <select id="fallback-select" aria-label="Mes playlists">
-            <option value="">Mes playlists</option>
-          </select>
-          <button type="submit" class="secondary">Ajouter</button>
-        </form>
-        <form id="fallback-paste" class="row">
-          <input id="fallback-link" type="text" placeholder="Lien de playlist Spotify ou YouTube" autocomplete="off">
-          <button type="submit" class="secondary">Ajouter</button>
-        </form>
+    <section class="group">
+      <h2>Soirée</h2>
+      <div class="folds">
+        <details id="f-guests" class="fold">
+          <summary><span class="name">Invités</span><span id="f-guests-sum" class="sum"></span><svg class="ico chev"><use href="#i-chev"/></svg></summary>
+          <div class="body">
+            <table id="guests"></table>
+          </div>
+        </details>
+        <details id="f-access" class="fold">
+          <summary><span class="name">Lien et accès</span><span id="f-access-sum" class="sum"></span><svg class="ico chev"><use href="#i-chev"/></svg></summary>
+          <div class="body">
+            <p class="small muted lead">Lien à envoyer aux invités</p>
+            <div class="row">
+              <a id="party-url" class="url" href="#"></a>
+              <button id="copy-party" class="secondary icon" type="button" aria-label="Copier l'adresse" title="Copier"><svg class="ico"><use href="#i-copy"/></svg></button>
+            </div>
+            <div class="switch">
+              <span>Accès des invités <span id="closed-state" class="small muted"></span></span>
+              <button id="closed" class="secondary sm danger"></button>
+            </div>
+          </div>
+        </details>
+        <details id="f-rules" class="fold">
+          <summary><span class="name">Jetons et durée</span><span id="f-rules-sum" class="sum"></span><svg class="ico chev"><use href="#i-chev"/></svg></summary>
+          <div class="body">
+            <h3>Jetons</h3>
+            <form id="settings" class="grid">
+              <div><label for="s-initial">Au départ</label><input id="s-initial" type="number" min="0"></div>
+              <div><label for="s-refill">Recharge, min</label><input id="s-refill" type="number" min="1" step="any"></div>
+              <div><label for="s-cap">Maximum</label><input id="s-cap" type="number" min="1"></div>
+              <button type="submit" class="secondary full">Enregistrer</button>
+            </form>
+            <h3>Durée des titres</h3>
+            <p class="small muted lead">Au-delà, un titre attend ton accord. 0 : pas de limite.</p>
+            <form id="length" class="row">
+              <input id="max-minutes" type="number" min="0" max="600" step="any" required aria-label="Durée maximale, en minutes">
+              <button type="submit" class="secondary">Enregistrer</button>
+            </form>
+          </div>
+        </details>
       </div>
     </section>
 
-    <section class="section">
-      <h2>Jetons</h2>
-      <form id="settings" class="grid">
-        <div><label for="s-initial">Au départ</label><input id="s-initial" type="number" min="0"></div>
-        <div><label for="s-refill">Recharge, min</label><input id="s-refill" type="number" min="1" step="any"></div>
-        <div><label for="s-cap">Maximum</label><input id="s-cap" type="number" min="1"></div>
-        <button type="submit" class="full">Enregistrer</button>
-      </form>
-    </section>
-
-    <section class="section">
-      <h2>Durée des titres</h2>
-      <p class="small muted lead">Au-delà, un titre attend ton accord. 0 : pas de limite.</p>
-      <form id="length" class="row">
-        <input id="max-minutes" type="number" min="0" max="600" step="any" required aria-label="Durée maximale, en minutes">
-        <button type="submit" class="secondary">Enregistrer</button>
-      </form>
-    </section>
-
-    <section class="section">
-      <h2>Historique</h2>
-      <p id="history-empty" class="small muted">Aucun titre joué pour l'instant</p>
-      <div id="history" class="hidden">
-        <select id="evenings" aria-label="Soirée"></select>
-        <a id="h-stats" class="plain" href="/stats"><button class="secondary big sub" type="button">Statistiques</button></a>
-        <div class="actions">
-          <a id="h-csv" download><button class="secondary" type="button">Tableur</button></a>
-          <a id="h-txt" download><button class="secondary" type="button">Texte</button></a>
-        </div>
-        <button id="h-playlist" class="secondary big sub" type="button">Préparer la playlist YouTube</button>
-        <div id="h-links" class="stack"></div>
-        <p id="h-note" class="hint hidden"></p>
-        <div id="publish" class="hidden">
-          <p id="p-title" class="sub"></p>
-          <p class="small muted">Crée une collection publique à ton nom. Un titre absent du site y est d'abord posté : il apparaît dans le fil de tout le monde.</p>
-          <p id="p-open" class="hint hidden">Ferme la soirée pour pouvoir la publier.</p>
-          <div id="p-choices"></div>
-          <p id="p-note" class="hint hidden" role="status"></p>
-        </div>
-        <table id="h-tracks"></table>
-        <button id="h-more" class="link hidden" type="button"></button>
+    <section class="group">
+      <h2>Musique</h2>
+      <div class="folds">
+        <details id="f-fallback" class="fold">
+          <summary><span class="name">Playlist de secours</span><span id="f-fallback-sum" class="sum"></span><svg class="ico chev"><use href="#i-chev"/></svg></summary>
+          <div class="body">
+            <p class="small muted lead">Joue quand la file est vide. Les playlists Spotify passent par YouTube.</p>
+            <table id="fallback"></table>
+            <p id="fallback-empty" class="small warn">Aucune playlist : silence quand la file est vide</p>
+            <div class="stack add-playlist">
+              <div id="fallback-sources" class="sources hidden" role="group" aria-label="Filtrer mes playlists par source"></div>
+              <form id="fallback-pick" class="row">
+                <select id="fallback-select" aria-label="Mes playlists">
+                  <option value="">Mes playlists</option>
+                </select>
+                <button type="submit" class="secondary">Ajouter</button>
+              </form>
+              <form id="fallback-paste" class="row">
+                <input id="fallback-link" type="text" placeholder="Lien de playlist Spotify ou YouTube" autocomplete="off">
+                <button type="submit" class="secondary">Ajouter</button>
+              </form>
+            </div>
+          </div>
+        </details>
+        <details id="f-sound" class="fold">
+          <summary><span class="name">Fondu et volume</span><span id="f-sound-sum" class="sum"></span><svg class="ico chev"><use href="#i-chev"/></svg></summary>
+          <div class="body">
+            <div id="fade-row" class="slider hidden">
+              <div class="label"><span>Fondu enchaîné</span><b><span id="fade-val"></span> s</b></div>
+              <input id="fade" type="range" min="0" max="12" step="1" aria-label="Fondu enchaîné, en secondes">
+            </div>
+            <div id="tight-row" class="switch hidden">
+              <span>Couper les silences entre les titres <span class="small muted">débuts vides, fins qui s'éteignent</span></span>
+              <button id="tight" class="secondary sm" type="button"></button>
+            </div>
+            <div id="normalize-row" class="switch hidden">
+              <span>Même volume pour tous les titres <span class="small muted">dès le titre suivant</span></span>
+              <button id="normalize" class="secondary sm" type="button"></button>
+            </div>
+          </div>
+        </details>
       </div>
     </section>
 
-    <section class="section">
-      <h2>Alertes</h2>
-      <ol id="alerts" class="queue small"></ol>
-      <p id="alerts-empty" class="small muted">Rien à signaler</p>
-      <button id="alerts-more" class="link hidden" type="button"></button>
-    </section>
-
-    <section class="section">
-      <h2>Écran TV</h2>
-      <p class="small muted lead">Le thème change aussitôt sur la télé, sans la recharger.</p>
-      <select id="theme" aria-label="Thème de l'écran"></select>
-      <p class="small muted sub">Adresse à ouvrir sur le laptop ou la télé</p>
-      <div class="row">
-        <span id="screen-url" class="url"></span>
-        <button id="copy-screen" class="secondary icon" type="button" aria-label="Copier l'adresse" title="Copier"><svg class="ico"><use href="#i-copy"/></svg></button>
+    <section class="group">
+      <h2>Diffusion</h2>
+      <div class="folds">
+        <details id="f-screen" class="fold">
+          <summary><span class="name">Écran TV</span><span id="f-screen-sum" class="sum"></span><svg class="ico chev"><use href="#i-chev"/></svg></summary>
+          <div class="body">
+            <p class="small muted lead">Le thème change aussitôt sur la télé, sans la recharger.</p>
+            <select id="theme" aria-label="Thème de l'écran"></select>
+            <p class="small muted sub">Adresse à ouvrir sur le laptop ou la télé</p>
+            <div class="row">
+              <span id="screen-url" class="url"></span>
+              <button id="copy-screen" class="secondary icon" type="button" aria-label="Copier l'adresse" title="Copier"><svg class="ico"><use href="#i-copy"/></svg></button>
+            </div>
+          </div>
+        </details>
+        <details id="f-radio" class="fold hidden">
+          <summary><span class="name">Radio</span><span id="f-radio-sum" class="sum"></span><svg class="ico chev"><use href="#i-chev"/></svg></summary>
+          <div class="body">
+            <p class="small muted lead">Le son de la soirée sur plusieurs postes : sur la page de l'écran TV, ou dans un lecteur comme VLC. Allumée, la musique joue tant que quelqu'un écoute, même sans le laptop.</p>
+            <div class="switch">
+              <span id="radio-state" role="status"></span>
+              <button id="radio" class="secondary sm" type="button"></button>
+            </div>
+            <div id="radio-link" class="hidden">
+              <p class="small muted sub">Lien de la page radio, pour écouter. Ajouter un titre demande le code de la soirée.</p>
+              <div class="row">
+                <span id="radio-page" class="url"></span>
+                <button id="copy-radio-page" class="secondary icon" type="button" aria-label="Copier le lien de la page radio" title="Copier"><svg class="ico"><use href="#i-copy"/></svg></button>
+              </div>
+              <p class="small muted sub">Lien pour VLC et les autres lecteurs. Qui l'a peut écouter, rien de plus.</p>
+              <div class="row">
+                <span id="radio-url" class="url"></span>
+                <button id="copy-radio" class="secondary icon" type="button" aria-label="Copier le lien de la radio" title="Copier"><svg class="ico"><use href="#i-copy"/></svg></button>
+              </div>
+            </div>
+          </div>
+        </details>
       </div>
     </section>
 
-    <section id="radio-section" class="section hidden">
-      <h2>Radio</h2>
-      <p class="small muted lead">Le son de la soirée sur plusieurs postes : sur la page de l'écran TV, ou dans un lecteur comme VLC. Allumée, la musique joue tant que quelqu'un écoute, même sans le laptop.</p>
-      <div class="switch">
-        <span id="radio-state" role="status"></span>
-        <button id="radio" class="secondary sm" type="button"></button>
-      </div>
-      <div id="radio-link" class="hidden">
-        <p class="small muted sub">Lien de la page radio, pour écouter. Ajouter un titre demande le code de la soirée.</p>
-        <div class="row">
-          <span id="radio-page" class="url"></span>
-          <button id="copy-radio-page" class="secondary icon" type="button" aria-label="Copier le lien de la page radio" title="Copier"><svg class="ico"><use href="#i-copy"/></svg></button>
-        </div>
-        <p class="small muted sub">Lien pour VLC et les autres lecteurs. Qui l'a peut écouter, rien de plus.</p>
-        <div class="row">
-          <span id="radio-url" class="url"></span>
-          <button id="copy-radio" class="secondary icon" type="button" aria-label="Copier le lien de la radio" title="Copier"><svg class="ico"><use href="#i-copy"/></svg></button>
-        </div>
-      </div>
-    </section>
-
-    <section class="section">
-      <h2>Lien de la soirée</h2>
-      <p class="url"><a id="party-url" href="#"></a></p>
-      <div class="switch">
-        <span>Accès des invités <span id="closed-state" class="small muted"></span></span>
-        <button id="closed" class="secondary sm danger"></button>
+    <section class="group">
+      <h2>Suivi</h2>
+      <div class="folds">
+        <details id="f-history" class="fold">
+          <summary><span class="name">Historique</span><span id="f-history-sum" class="sum"></span><svg class="ico chev"><use href="#i-chev"/></svg></summary>
+          <div class="body">
+            <p id="history-empty" class="small muted">Aucun titre joué pour l'instant</p>
+            <div id="history" class="hidden">
+              <select id="evenings" aria-label="Soirée"></select>
+              <a id="h-stats" class="plain" href="/stats"><button class="secondary big sub" type="button">Statistiques</button></a>
+              <div class="actions">
+                <a id="h-csv" download><button class="secondary" type="button">Tableur</button></a>
+                <a id="h-txt" download><button class="secondary" type="button">Texte</button></a>
+              </div>
+              <button id="h-playlist" class="secondary big sub" type="button">Préparer la playlist YouTube</button>
+              <div id="h-links" class="stack"></div>
+              <p id="h-note" class="hint hidden"></p>
+              <div id="publish" class="hidden">
+                <p id="p-title" class="sub"></p>
+                <p class="small muted">Crée une collection publique à ton nom. Un titre absent du site y est d'abord posté : il apparaît dans le fil de tout le monde.</p>
+                <p id="p-open" class="hint hidden">Ferme la soirée pour pouvoir la publier.</p>
+                <div id="p-choices"></div>
+                <p id="p-note" class="hint hidden" role="status"></p>
+              </div>
+              <table id="h-tracks"></table>
+              <button id="h-more" class="link hidden" type="button"></button>
+            </div>
+          </div>
+        </details>
+        <details id="f-alerts" class="fold">
+          <summary><span class="name">Alertes</span><span id="f-alerts-sum" class="sum"></span><svg class="ico chev"><use href="#i-chev"/></svg></summary>
+          <div class="body">
+            <ol id="alerts" class="queue small"></ol>
+            <p id="alerts-empty" class="small muted">Rien à signaler</p>
+            <button id="alerts-more" class="link hidden" type="button"></button>
+          </div>
+        </details>
       </div>
     </section>
   </div>

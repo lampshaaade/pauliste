@@ -26,6 +26,7 @@ class FakeMopidy:
         self.single = False  # stops at the end of the current track
         self.played: list[str] = []
         self.volume = 50
+        self.seekable = True
         self.lookups: list[str] = []
         self.load_errors: list[Exception] = []  # raised (one per call) by load_and_play
         self.on_load = None  # async hook awaited inside load_and_play
@@ -116,9 +117,12 @@ class FakeMopidy:
         self._check()
         self.state_value = "stopped"
 
-    async def seek(self, ms: int) -> None:
+    async def seek(self, ms: int) -> bool:
         self._check()
+        if not self.seekable:
+            return False
         self.position = ms
+        return True
 
     async def pause(self) -> None:
         self._check()

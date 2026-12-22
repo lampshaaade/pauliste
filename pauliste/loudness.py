@@ -21,6 +21,8 @@ from .models import Track
 TARGET_LUFS = -14.0  # the streaming services' level
 MAX_BOOST_DB = 6.0  # a very quiet track is raised this much at most
 MAX_CUT_DB = 12.0
+START_MAX_S = 10.0  # silence skipped at most
+MIN_KEPT_S = 30.0  # a jingle plays whole
 CEILING_DB = -1.0  # a boost never takes the true peak above this
 
 _VIDEO = re.compile(r"^(?:youtube|yt):video:([A-Za-z0-9_-]{11})$")
@@ -58,8 +60,18 @@ class Loudness:
         lufs = data.get("lufs") if isinstance(data, dict) else None
         if not isinstance(lufs, (int, float)) or not math.isfinite(lufs):
             return None
-        peak = data.get("peak_db")
-        return {"lufs": float(lufs), "peak_db": float(peak) if isinstance(peak, (int, float)) else None}
+        def number(key):
+            v = data.get(key)
+            return float(v) if isinstance(v, (int, float)) and math.isfinite(v) else None
+
+        return {"lufs": float(lufs), "peak_db": number("peak_db"), "start": number("start"), "end": number("end")}
+
+    def ends(self, track: Track) -> tuple[float, float | None]:
+        """Where the sound really starts and where it dies away (s): (0, None) when unknown."""
+        m = self.measured(track)
+        if m is None or m["end"] is None or m["end"] < MIN_KEPT_S:
+            return 0.0, None
+        return min(START_MAX_S, max(0.0, m["start"] or 0.0)), m["end"]
 
     def gain(self, track: Track) -> float:
         """Linear gain for this track: 1.0 when its loudness is unknown."""

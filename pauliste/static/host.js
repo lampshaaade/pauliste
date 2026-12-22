@@ -104,7 +104,7 @@ function renderPause() {
   $("pause").disabled = !(state && state.now_playing);
 }
 
-function minutes(s) { return s == null ? "max" : `${Math.max(1, Math.ceil(s / 60))} min`; }
+function minutes(s) { return `${Math.max(1, Math.ceil(s / 60))} min`; }
 
 function renderNow() {
   const t = heard;
@@ -161,6 +161,8 @@ function render(s) {
     $("fade-val").textContent = s.settings.fade_s;
   }
 
+  $("tight-row").classList.toggle("hidden", !s.decks);
+  $("tight").textContent = s.settings.tight ? tr("Désactiver") : tr("Activer");
   $("normalize-row").classList.toggle("hidden", !s.decks);
   $("normalize").textContent = s.settings.normalize ? tr("Désactiver") : tr("Activer");
   if (document.activeElement !== $("max-minutes")) $("max-minutes").value = s.settings.max_minutes;
@@ -181,7 +183,7 @@ function render(s) {
 
   $("guests").innerHTML = s.guests.map((g) => `<tr>
       <td><span class="item"><span class="t">${esc(g.name)}${g.banned ? `<span class="tag">${tr("Bloqué")}</span>` : ""}</span>
-        <span class="a">${tr("Prochain jeton : {when}", { when: minutes(g.seconds_to_next) })}</span></span></td>
+        <span class="a">${g.seconds_to_next == null ? tr("Au maximum") : tr("+1 dans {when}", { when: minutes(g.seconds_to_next) })}</span></span></td>
       <td><span class="balance"><span class="token sm"></span>${g.balance}</span></td>
       <td class="end">
         <span class="seg"><button data-grant="${esc(g.id)}" data-n="-1" aria-label="${esc(tr("Retirer un jeton à {name}", { name: g.name }))}">−1</button><button data-grant="${esc(g.id)}" data-n="1" aria-label="${esc(tr("Donner un jeton à {name}", { name: g.name }))}">+1</button></span>
@@ -216,7 +218,7 @@ function render(s) {
   if (document.activeElement !== sel) sel.value = s.theme;
 
   const radio = s.radio; // null: Mopidy plays on its own sound card
-  $("radio-section").classList.toggle("hidden", !radio);
+  $("f-radio").classList.toggle("hidden", !radio);
   if (radio) {
     $("radio-state").textContent = radio.on ? trn(radio.listeners, "Allumée · {n} auditeur", "Allumée · {n} auditeurs") : tr("Éteinte");
     $("radio").textContent = radio.on ? tr("Éteindre") : tr("Allumer");
@@ -234,6 +236,27 @@ function render(s) {
   $("closed").classList.toggle("danger", !s.closed);
   $("closed-state").textContent = s.closed ? tr("fermé : plus personne n'ajoute") : tr("ouvert");
   renderPublish();
+  renderFolds(s);
+}
+
+// The settings are folded: each line says what is inside, and stays open or closed on this device.
+function renderFolds(s) {
+  const st = s.settings, blocked = s.guests.filter((g) => g.banned).length, fb = (s.fallback || []).length;
+  const sum = (id, text, warn) => { $(id + "-sum").textContent = text; $(id + "-sum").classList.toggle("warn", !!warn); };
+  sum("f-guests", s.guests.length + (blocked ? ` · ${trn(blocked, "{n} bloqué", "{n} bloqués")}` : ""));
+  sum("f-access", s.closed ? tr("Soirée fermée") : tr("Soirée ouverte"), s.closed);
+  sum("f-rules", trn(st.initial, "{n} jeton", "{n} jetons") + (st.max_minutes ? ` · ${tr("{n} min max", { n: st.max_minutes })}` : ""));
+  sum("f-fallback", fb ? trn(fb, "{n} playlist", "{n} playlists") : tr("Aucune"), !fb);
+  $("f-sound").classList.toggle("hidden", !s.decks);
+  sum("f-sound", st.fade_s ? tr("Fondu de {n} s", { n: st.fade_s }) : tr("Sans fondu"));
+  sum("f-screen", (s.themes.find((t) => t.id === s.theme) || {}).name || "");
+  sum("f-radio", s.radio ? $("radio-state").textContent : "");
+  sum("f-alerts", s.alerts.length ? String(s.alerts.length) : tr("Rien à signaler"));
+}
+for (const d of document.querySelectorAll(".fold")) {
+  const key = "host-" + d.id;
+  try { d.open = localStorage.getItem(key) === "1"; } catch (_) { /* private browsing */ }
+  d.addEventListener("toggle", () => { try { localStorage.setItem(key, d.open ? "1" : "0"); } catch (_) { /* same */ } });
 }
 
 async function refresh() {
@@ -276,6 +299,7 @@ async function copyUrl(el) {
     banner(tr("Copie impossible : l'adresse est sélectionnée."), false);
   }
 }
+$("copy-party").addEventListener("click", () => copyUrl($("party-url")));
 $("copy-screen").addEventListener("click", () => copyUrl($("screen-url")));
 $("copy-radio-page").addEventListener("click", () => copyUrl($("radio-page")));
 $("copy-radio").addEventListener("click", () => copyUrl($("radio-url")));
@@ -332,6 +356,10 @@ $("length").addEventListener("submit", (e) => {
   e.preventDefault();
   act("/api/host/max-minutes", { minutes: Number($("max-minutes").value) }, tr("Durée maximale enregistrée"));
   $("max-minutes").blur();
+});
+$("tight").addEventListener("click", () => {
+  const on = !state.settings.tight;
+  act("/api/host/tight", { on }, on ? tr("Silences coupés dès le prochain fondu") : tr("Titres joués en entier"));
 });
 $("normalize").addEventListener("click", () => {
   const on = !state.settings.normalize;
@@ -421,6 +449,7 @@ function renderHistory() {
   const h = hist, any = h.evenings.length > 0;
   $("history").classList.toggle("hidden", !any);
   $("history-empty").classList.toggle("hidden", any);
+  $("f-history-sum").textContent = any ? trn(h.evenings.length, "{n} soirée", "{n} soirées") : "";
   if (!any) return;
   if (document.activeElement !== $("evenings")) {
     $("evenings").innerHTML = h.evenings.map((e) => `<option value="${e.id}">${esc(new Date(e.started_at * 1000).toLocaleDateString(LOCALE,

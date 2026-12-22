@@ -26,6 +26,7 @@ QUIET_WINDOW_MS = 20000  # a quiet end is looked for in the last 20 s
 PREFETCH = 4  # queued tracks after the prepared one that the decks download ahead (two each)
 PREFETCH_EVERY_S = 10
 PREFETCH_QUIET_MS = 60000  # Mopidy is slow while it adds tracks: never this close to a fade
+SETTLE_MS = 5000  # the waiting track is no longer moved this close to the fade
 CUT_MS = 250  # fade 0: switch this close to the end (one tick)
 SKIP_FADE_MAX_S = 3.0  # a skip fades like the setting, but never slower than this
 DOWN_RETRY_S = 30  # an unreachable deck is tried again after this long
@@ -79,6 +80,7 @@ class DeckPlayer(Player):
         self._fading_from: int | None = None  # deck fading out, stopped when the fade ends
         self._idle_item: QueueItem | None = None  # prepared on the idle deck
         self._idle_ready = False  # paused at its start
+        self._idle_start = 0  # where it waits (ms): after a silent start, when the host wants it
         self._idle_loaded_at = 0.0
         self._idle_asked_at = 0.0  # same moment, on the refusals' clock
         self._down: dict[int, float] = {}  # unreachable deck -> when to try it again
@@ -189,6 +191,9 @@ class DeckPlayer(Player):
         ended = state == "stopped"
         remaining = None if duration is None else duration - max(pos, self._last_pos)
         await self._prepare(remaining)
+        remaining = self._before_end(pos, remaining)
+        if not ended:
+            await self._skip_silent_start(remaining)
         self._prefetch_soon(remaining)
         if self._fading_from is None and self._idle_ready and self._time_to_fade(remaining, ended):
             await self._fade(self.party.fade_s)
@@ -214,6 +219,25 @@ class DeckPlayer(Player):
         if remaining <= max(fade_ms, CUT_MS):
             return True
         return remaining <= QUIET_WINDOW_MS and self.mixer.quiet(self.live)
+
+    def _ends(self, item: QueueItem) -> tuple[float, float | None]:
+        return self.loudness.ends(item.track) if self.party.tight and self.loudness is not None else (0.0, None)
+
+    def _before_end(self, pos: int, remaining: int | None) -> int | None:
+        """Time left (ms) before the track ends, or dies away if the host wants no silence."""
+        end = self._ends(self.current)[1]
+        if end is None or remaining is None:
+            return remaining
+        return min(remaining, max(0, int(end * 1000) - max(pos, self._last_pos)))
+
+    async def _skip_silent_start(self, remaining: int | None) -> None:
+        """The waiting track is placed where its sound starts: known a little after it is loaded."""
+        if not self._idle_ready or self._idle_item is None or (remaining is not None and remaining < self.party.fade_s * 1000 + SETTLE_MS):
+            return
+        start = int(self._ends(self._idle_item)[0] * 1000)
+        if start != self._idle_start:
+            self._idle_start = start  # tried once: some streams cannot be moved in
+            await self._deck(self.idle).seek(start)
 
     # ---- next track, on the idle deck -----------------------------------
     async def _prepare(self, remaining: int | None) -> None:
@@ -251,6 +275,7 @@ class DeckPlayer(Player):
                 if state == "playing":
                     await idle.pause()
                 await idle.seek(0)
+                self._idle_start = 0
                 self._idle_ready = True
                 return
             elif self._refused(wanted, self._idle_asked_at):

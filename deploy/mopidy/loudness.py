@@ -4,7 +4,7 @@ python3 loudness.py <cache folder> <results folder> [--once]
 
 Each finished download (<video id>.<ext>) is measured once with ffmpeg's EBU R128 meter: the
 integrated loudness ignores quiet passages (gating), so a soft intro does not make a track look
-quiet. The result goes to <results folder>/<video id>.json, {"lufs": -9.1, "peak_db": 0.4}, which
+quiet. The result goes to <results folder>/<video id>.json, {"lufs": -9.1, "peak_db": 0.4, "start": 1.2, "end": 201.5}, which
 Pauliste reads before playing the track. Both decks may measure the same track: same result.
 
 Subsonic (gonic) tracks are streamed, never kept: the ones loaded on this deck, so the next one while
@@ -36,6 +36,11 @@ SONG = "subidy:song:"
 SETTLE_S = 2  # a file this fresh may still be moving into place
 
 _SUMMARY_I = re.compile(r"Integrated loudness:\s*\n\s*I:\s*(-?[\d.]+|-inf)\s*LUFS")
+_MOMENT = re.compile(r"\bt:\s*([\d.]+)\s.*?\bM:\s*(-?[\d.]+|-?inf|nan)")
+QUIET_START = 20.0  # LU under the track's loudness: nothing worth hearing yet
+QUIET_END = 12.0  # the track is dying away
+START_MAX_S = 10.0  # never skipped or cut more than this
+END_MAX_S = 15.0
 _SUMMARY_PEAK = re.compile(r"True peak:\s*\n\s*Peak:\s*(-?[\d.]+|-inf)\s*dBFS")
 
 
@@ -50,6 +55,26 @@ def parse(stderr: str) -> dict | None:
     return out
 
 
+def ends(stderr: str, lufs: float) -> dict:
+    """Where the sound really starts, and where it dies away (s), from the level ffmpeg prints every 0.1 s."""
+    levels = [(float(t), float(m)) for t, m in _MOMENT.findall(stderr)]
+    if not levels:
+        return {"start": None, "end": None}
+    last = levels[-1][0]
+    start = next((t for t, m in levels if m >= lufs - QUIET_START), 0.0) - 0.5  # the level lags a little
+    end = next((t for t, m in reversed(levels) if m >= lufs - QUIET_END), last)
+    return {"start": round(min(START_MAX_S, max(0.0, start)), 1), "end": round(max(last - END_MAX_S, end), 1)}
+
+
+def known(result: Path) -> bool:
+    """Measured already, by a version that notes the ends too."""
+    try:
+        data = json.loads(result.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return "end" in data or "failed" in data
+
+
 def measure(path: Path | str) -> dict | None:
     cmd = ["nice", "-n", "15", "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-threads", "1",
            "-i", str(path), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"]
@@ -57,7 +82,8 @@ def measure(path: Path | str) -> dict | None:
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return parse(done.stderr) if done.returncode == 0 else None
+    found = parse(done.stderr) if done.returncode == 0 else None
+    return found and found | ends(done.stderr, found["lufs"])
 
 
 def pending(cache: Path, results: Path, now: float) -> list[tuple[str, Path]]:
@@ -67,7 +93,7 @@ def pending(cache: Path, results: Path, now: float) -> list[tuple[str, Path]]:
         if f.suffix not in AUDIO or not f.is_file():
             continue
         vid = f.name.split(".", 1)[0]
-        if (results / f"{vid}.json").exists():
+        if known(results / f"{vid}.json"):
             continue
         mtime = f.stat().st_mtime
         if now - mtime >= SETTLE_S:
@@ -85,7 +111,7 @@ def scan(cache: Path, results: Path, measure=measure, now: float | None = None) 
     results.mkdir(parents=True, exist_ok=True)
     n = 0
     for vid, f in pending(cache, results, time.time() if now is None else now):
-        if (results / f"{vid}.json").exists():
+        if known(results / f"{vid}.json"):
             continue  # the other deck was quicker
         data = measure(f)
         write(results, vid, data if data is not None else {"failed": True})
@@ -120,7 +146,7 @@ def scan_library(results: Path, tracks, failed: dict[str, float], measure=measur
         if not uri.startswith(SONG) or (length or 0) > LIBRARY_MAX_MS or now - failed.get(uri, float("-inf")) < RETRY_S:
             continue
         key = file_key(uri)
-        if (results / f"{key}.json").exists():
+        if known(results / f"{key}.json"):
             continue
         data = measure(stream_url(uri))
         if data is None:

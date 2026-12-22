@@ -180,8 +180,9 @@ class MopidyClient:
     async def stop(self) -> None:
         await self.call("core.playback.stop")
 
-    async def seek(self, ms: int) -> None:
-        await self.call("core.playback.seek", time_position=ms)
+    async def seek(self, ms: int) -> bool:
+        """False when the track cannot be moved in (some streams)."""
+        return bool(await self.call("core.playback.seek", time_position=ms))
 
     async def pause(self) -> None:
         await self.call("core.playback.pause")

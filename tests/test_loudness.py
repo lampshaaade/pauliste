@@ -102,11 +102,11 @@ def test_scan_measures_finished_downloads_once(tmp_path):
 
     def measure(path):
         measured.append(path.name)
-        return None if path.name.startswith("b") else {"lufs": -10.0, "peak_db": -1.0}
+        return None if path.name.startswith("b") else {"lufs": -10.0, "peak_db": -1.0, "end": 9.0}
 
     assert scan_mod.scan(cache, out, measure, now=old + 60) == 2
     assert sorted(measured) == ["aaaaaaaaaaa.webm", "bbbbbbbbbbb.m4a"]
-    assert json.loads((out / "aaaaaaaaaaa.json").read_text()) == {"lufs": -10.0, "peak_db": -1.0}
+    assert json.loads((out / "aaaaaaaaaaa.json").read_text()) == {"lufs": -10.0, "peak_db": -1.0, "end": 9.0}
     assert json.loads((out / "bbbbbbbbbbb.json").read_text()) == {"failed": True}  # not tried again
     assert scan_mod.scan(cache, out, measure, now=old + 60) == 0
     assert not list(out.glob(".*"))  # no temporary file left
@@ -131,7 +131,7 @@ def test_subsonic_tracks_are_measured_from_the_stream(tmp_path, monkeypatch):
 
     def measure(url):
         asked.append(url)
-        return {"lufs": -20.0, "peak_db": -8.0}
+        return {"lufs": -20.0, "peak_db": -8.0, "end": 9.0}
 
     tracks = [("youtube:video:aaaaaaaaaaa", 1000), (SONG, 200000), ("subidy:song:mix", 3_600_000)]
     assert scan_mod.scan_library(tmp_path / "out", tracks, {}, measure) == 1
@@ -166,3 +166,38 @@ def test_soft_intro_does_not_change_the_measure(tmp_path):
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", song, str(plain)], check=True)
     a, b = scan_mod.measure(intro), scan_mod.measure(plain)
     assert a and b and math.isclose(a["lufs"], b["lufs"], abs_tol=0.5)
+
+
+def lines(levels):
+    return "".join(f"[Parsed_ebur128_0 @ 0x1] t: {t:<10} TARGET:-23 LUFS    M: {m} S: -20.0     I: -10.0 LUFS\n" for t, m in levels)
+
+
+def test_ends_of_the_sound():
+    body = [(t / 10, -10.0) for t in range(30, 2000)]
+    assert scan_mod.ends(lines([(t / 10, -120.7) for t in range(30)] + body + [(200 + t / 10, -30.0) for t in range(50)]), -10.0) == {"start": 2.5, "end": 199.9}
+    assert scan_mod.ends(lines(body), -10.0)["end"] == 199.9
+    long = lines([(t / 10, -60.0) for t in range(300)] + [(30 + t / 10, -10.0) for t in range(300)] + [(60 + t / 10, -40.0) for t in range(300)])
+    assert scan_mod.ends(long, -10.0) == {"start": 10.0, "end": 74.9}  # never more than 10 s and 15 s
+    assert scan_mod.ends("garbage", -10.0) == {"start": None, "end": None}
+
+
+def test_older_measures_are_completed_once(tmp_path):
+    cache, out = tmp_path / "cache", tmp_path / "out"
+    cache.mkdir()
+    out.mkdir()
+    (cache / "aaaaaaaaaaa.webm").write_bytes(b"x")
+    (out / "aaaaaaaaaaa.json").write_text('{"lufs": -9.0}')
+    now = (cache / "aaaaaaaaaaa.webm").stat().st_mtime + 60
+    full = {"lufs": -9.0, "start": 1.0, "end": 200.0}
+    assert scan_mod.scan(cache, out, lambda p: full, now=now) == 1
+    assert scan_mod.scan(cache, out, lambda p: full, now=now) == 0
+
+
+def test_app_reads_the_ends(tmp_path):
+    def ends(**data):
+        (tmp_path / f"{VID}.json").write_text(json.dumps({"lufs": -9.0, **data}))
+        return Loudness(tmp_path).ends(TRACK)
+
+    assert ends(start=2.5, end=180.0) == (2.5, 180.0)
+    assert ends(start=99, end=180.0) == (10.0, 180.0)
+    assert ends() == (0.0, None) == ends(start=1, end=12.0) == ends(start=None, end=None)

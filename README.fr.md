@@ -40,6 +40,8 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
 - Les titres de plus de 10 minutes (mixes, albums entiers en une vidéo) attendent l'accord de l'hôte. La limite se règle.
 - Le même volume d'un titre à l'autre (il faut les deux lecteurs). Chacun est mesuré en entier
   avant de passer : une intro douce reste douce.
+- Couper les silences entre les titres, à activer ou non à tout moment : un début vide est sauté (10 s au plus), et le
+  fondu part avant que la fin ne s'éteigne (15 s au plus).
 - L'historique des soirées passées, avec les mêmes exports.
 - Une page de statistiques, `/stats` : une soirée par panneau à faire glisser, et le bilan de toutes les soirées.
 - Publier une soirée terminée en collection sur un site Gerbeur (voir [Exporter les playlists](#exporter-les-playlists)).

@@ -823,3 +823,59 @@ async def test_an_old_or_passing_refusal_does_not_skip_at_once(env, tmp_path, wh
     await e.start()
     await e.tick()
     assert e.party.now_playing.track == BAD
+
+
+# ---- silence between tracks ----------------------------------------------------------
+class Ends(Gains):
+    def __init__(self, ends):
+        super().__init__({})
+        self.known = ends
+
+    def ends(self, track):
+        return self.known.get(track.uri, (0.0, None))
+
+
+async def test_silent_start_skipped_and_fade_before_the_end_dies_away(env):
+    e = env
+    e.player.loudness = Ends({T[0].uri: (0.0, 90.0)})
+    e.party.set_tight(True)
+    await prepared(e)
+    assert e.b.position == 0
+    e.player.loudness.known[T[1].uri] = (4.5, 99.0)  # measured while it waits
+    await e.tick(e.a, 60000)
+    assert e.b.position == 4500 and e.b.state_value == "paused"
+    await e.tick(e.a, 83000)
+    assert e.fades() == []
+    await e.tick(e.a, 84100)  # 6 s before 90, not before 100
+    assert len(e.fades()) == 1 and e.party.now_playing.track == T[1]
+
+
+async def test_silences_switched_off_on_the_fly(env):
+    e = env
+    e.player.loudness = Ends({T[0].uri: (0.0, 90.0), T[1].uri: (4.5, 99.0)})
+    e.party.set_tight(True)
+    await prepared(e)
+    await e.tick(e.a, 60000)
+    e.party.set_tight(False)
+    await e.tick(e.a, 61000)
+    assert e.b.position == 0
+    await e.tick(e.a, 88000)
+    assert e.fades() == []
+    await e.tick(e.a, 94100)
+    assert len(e.fades()) == 1
+
+
+async def test_waiting_track_not_moved_just_before_the_fade_nor_tried_twice(env):
+    e = env
+    e.player.loudness = Ends({})
+    e.party.set_tight(True)
+    await prepared(e)
+    await e.tick(e.a, 92000)
+    e.player.loudness.known[T[1].uri] = (4.5, None)
+    await e.tick(e.a, 92250)
+    assert e.b.position == 0
+    e.b.seekable = False
+    await e.tick(e.a, 60000)
+    assert e.b.position == 0 and e.player._idle_ready
+    await e.tick(e.a, 94100)
+    assert len(e.fades()) == 1
