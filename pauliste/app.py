@@ -34,6 +34,7 @@ from .mopidy import MopidyError
 from .party import Party
 from .player import Player
 from .ratelimit import RateLimiter
+from .refusals import Refusals
 from .resolve import SEARCH_SOURCES
 from .spectrum import Analyzer, pcm_client, spectrum_events
 from .youtube_account import AccountError, YouTubeAccount
@@ -782,6 +783,7 @@ def create_app(
 
 def build_player(settings: Settings, party: Party, mopidy, resolver, http, hub: AudioHub | None, analyzer):
     """Two decks and a mixer when a second Mopidy is configured and the laptop plays the sound."""
+    refusals = Refusals(settings.status_dir)
     if hub is not None and settings.mopidy_url_b and settings.audio_source_b and settings.audio_source:
         from .decks import DeckPlayer
         from .loudness import Loudness
@@ -792,11 +794,11 @@ def build_player(settings: Settings, party: Party, mopidy, resolver, http, hub: 
         decks = [mopidy, MopidyClient(settings.mopidy_url_b, http)]
         player = DeckPlayer(party, decks, mixer, resolver, settings.fallback_uris,
                             loudness=Loudness(Path(settings.status_dir) / "loudness"),
-                            listening=hub.listening, on_skip=hub.flush)
+                            listening=hub.listening, on_skip=hub.flush, refusals=refusals)
         return player, mixer
     player = Player(
         party, mopidy, resolver, settings.fallback_uris,
-        listening=hub.listening if hub else None, on_skip=hub.flush if hub else None,
+        listening=hub.listening if hub else None, on_skip=hub.flush if hub else None, refusals=refusals,
     )
     return player, None
 

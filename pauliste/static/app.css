@@ -65,6 +65,10 @@ h2 { font-size: 15px; line-height: 20px; font-weight: 500; color: var(--text-2);
 /* Host: lighter sections under the main card, separated by space and a hairline. */
 .section { padding: 24px 4px 8px; border-top: 1px solid var(--line); }
 .section:first-of-type { border-top: 0; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.card-head h2 { margin: 0; }
+.card-head a { display: inline-flex; align-items: center; gap: 6px; margin: -12px 0; min-height: 44px; color: var(--text-2); font-size: 14px; text-decoration: none; }
+.card-head a:hover { color: var(--text); }
 .section .lead { margin: -4px 0 12px; }
 
 p { margin: 0 0 12px; }
@@ -144,12 +148,9 @@ input[type=range] { width: 100%; height: 28px; margin: 0; accent-color: var(--te
 .token.empty { background: none; box-shadow: inset 0 0 0 1.5px var(--line-strong); }
 .token.sm { width: 12px; height: 12px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4); }
 
-.purse { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
-.purse .n { font-size: 40px; line-height: 1; font-weight: 500; font-variant-numeric: tabular-nums; }
-.purse .unit { color: var(--text-2); margin-left: 4px; }
-.coins { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-.coins .token { width: 28px; height: 28px; }
-#next { margin-top: 12px; color: var(--text-2); font-size: 14px; }
+.tokens { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 14px; line-height: 20px; }
+.tokens b { font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; }
+#next { margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 20px; }
 
 /* ---- covers and now playing -------------------------------------------- */
 .cover {
@@ -176,16 +177,19 @@ input[type=range] { width: 100%; height: 28px; margin: 0; accent-color: var(--te
 .now .artist.swap-in { animation-delay: 60ms; } .now .who.swap-in { animation-delay: 120ms; }
 @keyframes swap-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .progress { margin-top: 16px; }
-/* guest page: the track playing comes first, cover large and centred */
-.hero .now { flex-direction: column; align-items: center; text-align: center; gap: 20px; }
-.hero .cover { width: min(100%, 280px); height: auto; aspect-ratio: 1; border-radius: 16px; background-size: 48px;
-  box-shadow: inset 0 0 0 1px var(--line), 0 16px 40px rgba(0, 0, 0, .45); }
-.hero .now .meta { width: 100%; }
-.hero .now .title { font-size: 22px; line-height: 28px; overflow-wrap: anywhere; }
-.hero .now .artist { margin-top: 4px; font-size: 16px; line-height: 24px; }
-.hero .now .who { margin-top: 8px; }
-.hero .now .empty { padding: 4px 0 8px; }
-.hero .progress { margin-top: 20px; }
+/* guest page: the cover centred on top, sized on the screen's height so that the search stays in view */
+.hero { padding: 16px 20px; }
+.hero .now { position: relative; flex-direction: column; gap: 12px; min-height: 0; text-align: center; }
+.hero .cover { width: clamp(112px, 26vh, 240px); width: clamp(112px, 26svh, 240px); height: auto; aspect-ratio: 1; border-radius: 14px; background-size: 40px;
+  box-shadow: inset 0 0 0 1px var(--line), 0 12px 32px rgba(0, 0, 0, .4); }
+.hero .now .meta { width: 100%; padding: 0 52px; } /* room for the heart, and the text stays centred */
+.hero .now .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 18px; overflow-wrap: anywhere; }
+.hero .now .artist, .hero .now .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hero .now .artist { font-size: 15px; line-height: 20px; }
+.hero .now .who { margin-top: 0; }
+.hero .now button.heart { position: absolute; right: 0; bottom: 12px; width: 44px; height: 44px; }
+.hero .progress { margin-top: 12px; }
+.hero .progress .times { margin-top: 4px; }
 .progress .track { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .progress .fill { height: 100%; background: var(--text-2); transform-origin: left; transform: scaleX(0); transition: transform 1s linear; }
 .progress .times { display: flex; justify-content: space-between; margin-top: 8px; color: var(--muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }

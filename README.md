@@ -42,6 +42,8 @@ The app speaks English and French: set `UI_LANG: en` in `compose.yml` (French is
 - Same volume from one track to the next, for YouTube tracks (needs the two players). Each one is measured as a whole
   before it plays, so a soft intro stays soft.
 - History of past parties, with the same exports.
+- An unplayable track is skipped and refunded, and its guest is told. When YouTube refuses a video for good
+  (age-restricted, private, blocked in the country), it is skipped at once and the reason is shown.
 - Backup playlists take over when the queue is empty. Their next track is shown on every screen, marked "Auto".
 - Warnings when the Subsonic server is unreachable, Spotify is offline at startup or the YouTube cookies have expired.
 

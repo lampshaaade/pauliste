@@ -537,3 +537,22 @@ async def test_flush_writes_at_once(env, tmp_path):
     party.join("dev2", "Bob")  # a new timer after the flush
     party.flush()
     assert store.writes == 2
+
+
+async def test_guest_is_told_that_a_track_could_not_be_played(env):
+    party, _, clock, tmp = env
+    g, other = party.join("dev1", "Alice"), party.join("dev2", "Bob")
+    await party.add("dev1", LINK)
+    item = party.pop_next()
+    party.refund_failed(item, "age")
+    (told,) = party.mine(g.id)
+    assert told["failed"] and told["reason"] == "limite d'âge" and party.mine(other.id) == []
+    assert party.public_state()["failed"] == [item.id]
+    restored = Party.restore(Store(tmp / "state.json").load(), party.resolver, party.store, clock=clock)
+    assert restored.mine(g.id) == party.mine(g.id)
+    assert party.cancel("dev2", item.id) == "not_yours"
+    assert party.cancel("dev1", item.id) is None  # read: hidden, not refunded again
+    assert party.mine(g.id) == [] and party.tokens.balance(g.id) == 3
+    for n in range(5):
+        party.refund_failed(QueueItem(f"x{n}", SP, g.id, 0))
+    assert [m["id"] for m in party.mine(g.id)] == ["x2", "x3", "x4"]

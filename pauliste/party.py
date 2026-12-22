@@ -17,12 +17,14 @@ from .links import parse_link
 from .match import same_song
 from .models import Guest, QueueItem, Track
 from .mopidy import MopidyError
+from .refusals import REASONS
 from .resolve import ResolveError, Resolver
 from .store import Store
 from .tokens import TokenBook
 
 MAX_NAME = 24
 MAX_ALERTS = 20
+MAX_FAILED = 3  # unplayable tracks kept per guest, until they dismiss them
 PUBLIC_QUEUE_LEN = 20
 AUTO = "Auto"  # shown in place of the guest for a backup playlist track
 MAX_MINUTES_DEFAULT = 10  # longer tracks (mixes, a whole album in one video) wait for the host
@@ -95,6 +97,7 @@ class Party:
         self.fade_s = FADE_DEFAULT_S  # crossfade between tracks, with two decks
         self.max_minutes = MAX_MINUTES_DEFAULT  # 0 = no limit
         self.approvals: list[QueueItem] = []  # too long: paid for, waiting for the host
+        self.failed: list[tuple[QueueItem, str | None]] = []  # could not be played, and why: for their guests
         self.normalize = True  # same loudness from one track to the next (two decks)
         self.save_delay = save_delay  # snapshots grouped: at most one write per save_delay
         self._save_timer: asyncio.TimerHandle | None = None
@@ -193,6 +196,11 @@ class Party:
         guest = self.guest(device_id)
         if guest is None:
             return "no_guest"
+        kept = [f for f in self.failed if f[0].id != item_id or f[0].guest_id != guest.id]
+        if len(kept) < len(self.failed):  # already refunded: the guest has read it
+            self.failed = kept
+            self._changed()
+            return None
         item = next((i for i in self.queue.ordered() + self.approvals if i.id == item_id), None)
         if item is None or item.guest_id != guest.id:
             return "not_yours"
@@ -214,6 +222,8 @@ class Party:
             for n, it in enumerate(order) if it.guest_id == gid
         ]
         out += [dict(self._view(it), position=None, next=False, approval=True) for it in self.approvals if it.guest_id == gid]
+        out += [dict(self._view(it), position=None, next=False, approval=False, failed=True, reason=tr(REASONS[why]) if why in REASONS else None)
+                for it, why in self.failed if it.guest_id == gid]
         return out
 
     # ---- host ---------------------------------------------------------
@@ -344,9 +354,14 @@ class Party:
         self.queue.replace_track(item_id, track)
         self._changed()
 
-    def refund_failed(self, item: QueueItem) -> None:
+    def refund_failed(self, item: QueueItem, why: str | None = None) -> None:
+        """The track could not be played: token back, and its guest is told (why: a key of REASONS)."""
         if item.guest_id and item.guest_id in self.guests:
             self.tokens.refund(item.guest_id)
+            theirs = [f for f in self.failed if f[0].guest_id == item.guest_id]
+            if len(theirs) >= MAX_FAILED:
+                self.failed.remove(theirs[0])
+            self.failed.append((item, why))
             self._changed()
 
     def alert(self, message: str) -> None:
@@ -435,6 +450,7 @@ class Party:
             "server_time": self.clock(),
             "history": self.history_version,
             "max_minutes": self.max_minutes,
+            "failed": [i.id for i, _ in self.failed],  # same: one could not be played
             "approvals": len(self.approvals),  # tells guests' pages that one was decided
         }
 
@@ -524,6 +540,7 @@ class Party:
             "max_minutes": self.max_minutes,
             "approvals": [i.to_dict() for i in self.approvals],
             "normalize": self.normalize,
+            "failed": [[i.to_dict(), why] for i, why in self.failed],
         }
 
     @classmethod
@@ -544,5 +561,6 @@ class Party:
         limit = d.get("max_minutes", MAX_MINUTES_DEFAULT)
         party.max_minutes = max(0.0, float(limit)) if isinstance(limit, (int, float)) else MAX_MINUTES_DEFAULT
         party.approvals = [QueueItem.from_dict(x) for x in d.get("approvals", [])]
+        party.failed = [(QueueItem.from_dict(x), why) for x, why in d.get("failed", [])]
         party.normalize = bool(d.get("normalize", True))
         return party

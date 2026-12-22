@@ -105,9 +105,6 @@ function renderMe() {
   const n = me.balance;
   $("balance").textContent = n;
   $("balance-label").textContent = trn(n, "jeton", "jetons");
-  const cap = Math.max(me.cap || 0, n, 0);
-  $("dots").innerHTML = Array.from({ length: Math.min(cap, 12) }, (_, i) =>
-    `<span class="token${i < n ? "" : " empty"}"></span>`).join("");
   nextAt = me.seconds_to_next == null ? null : Date.now() + me.seconds_to_next * 1000;
   tickNext();
   renderInstall();
@@ -132,15 +129,24 @@ async function refreshMe() {
 }
 
 // ---- my tracks: where they are in the queue, and taking one back -------
+let failedSeen = null; // null until the first list: old news stays in the card, without a banner
+function failedText(t) {
+  return t.reason ? tr("Impossible à lire ({why}), jeton rendu", { why: t.reason }) : tr("Impossible à lire, jeton rendu");
+}
+
 function renderMine() {
   const mine = me.mine || [];
+  const failed = mine.filter((t) => t.failed);
+  const fresh = failedSeen && failed.find((t) => !failedSeen.has(t.id));
+  failedSeen = new Set(failed.map((t) => t.id));
+  if (fresh) banner(`${fresh.title} : ${failedText(fresh)}`, false);
   $("mine-card").classList.toggle("hidden", !mine.length);
   $("mine").innerHTML = mine.map((t) => {
-    const where = t.approval ? tr("En attente de l'hôte") : t.next ? tr("Prochain titre")
+    const where = t.failed ? esc(failedText(t)) : t.approval ? tr("En attente de l'hôte") : t.next ? tr("Prochain titre")
       : t.position === 1 ? tr("1er dans la file") : tr("{n}e dans la file", { n: t.position });
     return `<li><div class="item"><span class="t">${esc(t.title)}</span><span class="a">${esc(t.artist)}</span>
         <span class="src">${where}</span></div>
-      ${t.next ? "" : `<button class="secondary icon" type="button" data-cancel="${esc(t.id)}" title="${tr("Retirer")}" aria-label="${esc(tr("Retirer {title}, jeton rendu", { title: t.title }))}">${ICON("x")}</button>`}</li>`;
+      ${t.next ? "" : `<button class="secondary icon" type="button" data-cancel="${esc(t.id)}"${t.failed ? " data-failed" : ""} title="${t.failed ? tr("Masquer") : tr("Retirer")}" aria-label="${esc(t.failed ? tr("Masquer {title}", { title: t.title }) : tr("Retirer {title}, jeton rendu", { title: t.title }))}">${ICON("x")}</button>`}</li>`;
   }).join("");
 }
 
@@ -150,7 +156,7 @@ async function onMineClick(e) {
   btn.disabled = true;
   try {
     const { data } = await api("/api/cancel", { id: btn.dataset.cancel });
-    banner(data.ok ? tr("Titre retiré, jeton rendu.") : errorText(data.error), !!data.ok);
+    if (!data.ok || !("failed" in btn.dataset)) banner(data.ok ? tr("Titre retiré, jeton rendu.") : errorText(data.error), !!data.ok);
   } catch (_) {
     banner(MESSAGES.network(), false);
     btn.disabled = false;
@@ -162,7 +168,7 @@ async function onMineClick(e) {
 // Spread over a second, so that all the phones do not ask at once.
 let queueSeen = null, mineTimer = null;
 function watchQueue(s) {
-  const seen = [s.now_playing && s.now_playing.id, s.approvals, ...s.queue.map((t) => t.id)].join();
+  const seen = [s.now_playing && s.now_playing.id, s.approvals, ...(s.failed || []), ...s.queue.map((t) => t.id)].join();
   if (seen === queueSeen) return;
   const first = queueSeen === null;
   queueSeen = seen;

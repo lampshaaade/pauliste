@@ -311,6 +311,19 @@
   "Écran seul": "Screen only",
   "… et {n} autre": "… and {n} more",
   "… et {n} autres": "… and {n} more",
-  "🔊 Lancer le son": "🔊 Start the sound"
+  "🔊 Lancer le son": "🔊 Start the sound",
+  "limite d'âge": "age-restricted",
+  "vidéo privée": "private video",
+  "vidéo bloquée dans ce pays": "video blocked in this country",
+  "vidéo réservée aux membres de la chaîne": "channel members only",
+  "vidéo supprimée": "video removed",
+  "vidéo indisponible": "video unavailable",
+  "vidéo en direct": "live video",
+  "YouTube bloque le serveur pour l'instant": "YouTube is blocking the server for now",
+  "Titre illisible ({why}), passé : {track}": "Unplayable track ({why}), skipped: {track}",
+  "Impossible à lire ({why}), jeton rendu": "Couldn't be played ({why}), token returned",
+  "Impossible à lire, jeton rendu": "Couldn't be played, token returned",
+  "Masquer": "Hide",
+  "Masquer {title}": "Hide {title}"
  }
 }

@@ -18,6 +18,7 @@ from pauliste.fairqueue import FairQueue
 from pauliste.health import TEXTS
 from pauliste.party import THEMES, Party
 from pauliste.player import Player
+from pauliste.refusals import REASONS
 from pauliste.resolve import Resolver
 from pauliste.store import Store
 from pauliste.tokens import TokenBook
@@ -44,7 +45,7 @@ def in_python(path: Path) -> set[str]:
 
 
 def used() -> set[str]:
-    out = set(TEXTS.values()) | set(THEMES.values()) | {"soiree", "likes"}
+    out = set(TEXTS.values()) | set(THEMES.values()) | set(REASONS.values()) | {"soiree", "likes"}
     for f in ROOT.glob("*.py"):
         out |= in_python(f)
     app = (ROOT / "app.py").read_text(encoding="utf-8")

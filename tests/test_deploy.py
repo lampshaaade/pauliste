@@ -307,3 +307,20 @@ def test_mopidy_image_measures_loudness():
     dockerfile = (MOPIDY / "Dockerfile").read_text(encoding="utf-8")
     assert "loudness.py" in dockerfile and "ffmpeg" in dockerfile
     assert "loudness.py" in (MOPIDY / "entrypoint.sh").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("line, found", [  # real yt-dlp messages
+    ("ERROR: [youtube] HtVdAasjOgU: Sign in to confirm your age. This video may be inappropriate for some users.", ("HtVdAasjOgU", "age")),
+    ("ERROR: [youtube] yZIXLfi8CZQ: Private video. If the owner of this video has granted you access, please sign in.", ("yZIXLfi8CZQ", "private")),
+    ("yt_dlp.utils.DownloadError: ERROR: [youtube] aaaaaaaaaaa: This video is unavailable", ("aaaaaaaaaaa", "unavailable")),
+    ("ERROR: [youtube] a-_aaaaaaaa: Video unavailable. The uploader has not made this video available in your country", ("a-_aaaaaaaa", "region")),
+    ("ERROR: [youtube] aaaaaaaaaaa: Sign in to confirm you\u2019re not a bot.", ("aaaaaaaaaaa", "blocked")),
+    ("ERROR: [youtube] aaaaaaaaaaa: Video unavailable. This content isn't available, try again later.", ("aaaaaaaaaaa", "blocked")),
+    ("ERROR: [youtube] aaaaaaaaaaa: Unable to download API page: timed out", None),
+    ("WARNING: [youtube] HtVdAasjOgU: This video is age-restricted; some formats may be missing", None),
+])
+def test_logwatch_reads_why_youtube_refuses_a_video(tmp_path, line, found):
+    assert _watch().refusal(line) == found
+    w = _watch().Watch(tmp_path / "a.json", clock=lambda: 7.0)
+    w.line(line)
+    assert json.loads((tmp_path / "a.json").read_text()).get("refused") == ({found[0]: [found[1], 7.0]} if found else None)

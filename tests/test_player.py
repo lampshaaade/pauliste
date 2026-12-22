@@ -842,3 +842,20 @@ async def test_skip_of_a_track_already_over_does_nothing(env):
     assert party.now_playing.track == YT2 and fake.played == [YT.uri, YT2.uri]
     assert await player.skip(party.now_playing.id) is True
     assert party.now_playing.track == YT_DQ
+
+
+async def test_refused_by_youtube_is_skipped_at_once(env, tmp_path):
+    import json as j
+    from pauliste.refusals import Refusals
+    party, fake, player, clock = env[:4]
+    bad = Track("youtube:video:HtVdAasjOgU", "Interdit", "X", "youtube", 100000)
+    fake.add(bad)
+    fake.unplayable.add(bad.uri)
+    (tmp_path / "a.json").write_text(j.dumps({"refused": {"HtVdAasjOgU": ["region", 50.0]}}))
+    player.refusals, player.wall = Refusals(tmp_path), lambda: 40.0
+    party.join("d", "D")
+    assert (await party.add_uri("d", bad.uri)).ok
+    await player.tick()
+    await player.tick()
+    assert party.alerts == ["Titre illisible (vidéo bloquée dans ce pays), passé : Interdit — X"]
+    assert party.now_playing is None or party.now_playing.track != bad

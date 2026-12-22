@@ -80,6 +80,7 @@ class DeckPlayer(Player):
         self._idle_item: QueueItem | None = None  # prepared on the idle deck
         self._idle_ready = False  # paused at its start
         self._idle_loaded_at = 0.0
+        self._idle_asked_at = 0.0  # same moment, on the refusals' clock
         self._down: dict[int, float] = {}  # unreachable deck -> when to try it again
         self._idle_reloaded = False  # the prepared track was already loaded a second time
         self.library = _AnyDeck(self)
@@ -181,7 +182,7 @@ class DeckPlayer(Player):
                     await self._failed("stalled")
                 return
         elif not self._seen_playing:
-            if now - self._started_at >= START_TIMEOUT_S:
+            if now - self._started_at >= START_TIMEOUT_S or (state == "stopped" and self._refused(self.current, self._asked_at)):
                 await self._failed("no_start")
             return
 
@@ -252,6 +253,9 @@ class DeckPlayer(Player):
                 await idle.seek(0)
                 self._idle_ready = True
                 return
+            elif self._refused(wanted, self._idle_asked_at):
+                self._unplayable_next()
+                return
             elif self.clock() - self._idle_loaded_at < START_TIMEOUT_S:
                 return
             elif self._idle_reloaded:
@@ -265,6 +269,7 @@ class DeckPlayer(Player):
         self.party.queue.pin(wanted.id)  # guests added from now on go after it (fallback tracks: not queued)
         self._idle_ready = False
         self._idle_loaded_at = self.clock()
+        self._idle_asked_at = self.wall()
         try:
             await idle.load_and_play(wanted.track.uri)
         except MopidyLoadError:
@@ -384,6 +389,8 @@ class DeckPlayer(Player):
                     self.party.set_now_playing(None)
                     return
             self.current = item
+            idle = self._idle_item is not None and self._idle_item.id == item.id
+            self._asked_at = self._idle_asked_at if idle else self.wall()
             self.party.set_now_playing(item)
             if self._idle_item is not None and self._idle_item.id == item.id:
                 new = self.idle  # already on the idle deck: start it over

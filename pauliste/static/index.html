@@ -48,28 +48,63 @@
   </section>
 
   <div id="app" class="hidden">
-    <!-- 2. What's playing, first and large -->
+    <!-- 2. What's playing: cover centred on top -->
     <section class="card hero">
-      <h2>En ce moment</h2>
+      <div class="card-head">
+        <h2>En ce moment</h2>
+        <a href="/historique"><svg class="ico sm"><use href="#i-history"/></svg>Titres passés</a>
+      </div>
       <div id="now" class="now idle">
         <div class="cover swap-cover"><i></i><i></i></div>
         <div class="meta"><div class="title"></div><div class="artist"></div><div class="who"></div></div>
         <div class="empty">Rien ne joue pour l'instant</div>
+        <button id="like" class="secondary heart icon hidden" type="button" aria-pressed="false" title="J'aime" aria-label="J'aime"><svg class="ico"><use href="#i-heart"/></svg></button>
       </div>
       <div id="progress" class="progress hidden" aria-hidden="true">
         <div class="track"><div class="fill"></div></div>
         <div class="times"><span id="p-pos">0:00</span><span id="p-dur">0:00</span></div>
       </div>
-      <div class="actions">
-        <button id="like" class="secondary heart hidden" type="button" aria-pressed="false"><svg class="ico"><use href="#i-heart"/></svg>J'aime</button>
-        <a href="/historique"><button class="secondary" type="button"><svg class="ico"><use href="#i-history"/></svg>Titres passés</button></a>
-      </div>
     </section>
 
-    <!-- 2. Install on the home screen -->
+    <!-- 3. Add a track: the search must be visible without scrolling -->
+    <section class="card">
+      <div class="card-head">
+        <h2>Ajouter un titre</h2>
+        <span class="tokens"><span class="token sm" aria-hidden="true"></span><b id="balance">–</b> <span id="balance-label">jetons</span></span>
+      </div>
+      <form id="add-form" class="search" role="search">
+        <svg class="ico"><use href="#i-search"/></svg>
+        <input id="link" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false"
+               placeholder="Titre, artiste ou lien" aria-label="Chercher un titre ou coller un lien">
+      </form>
+      <div id="sources" class="sources" role="group" aria-label="Chercher dans">
+        <button type="button" data-source="" aria-pressed="true">Tout</button>
+        <button type="button" data-source="spotify" aria-pressed="false">Spotify</button>
+        <button type="button" data-source="subsonic" aria-pressed="false">Bibliothèque</button>
+        <button type="button" data-source="youtube" aria-pressed="false">YouTube</button>
+      </div>
+      <div id="next"></div>
+      <div id="search-status" class="small muted hidden"></div>
+      <ul id="results" class="results"></ul>
+      <p class="hint" id="share-hint">Tu peux aussi partager un titre depuis Spotify, Deezer ou YouTube.</p>
+      <button id="paste" class="link hidden" type="button"><svg class="ico sm"><use href="#i-clipboard"/></svg>Coller un lien</button>
+    </section>
+
+    <section id="mine-card" class="card hidden">
+      <h2>Mes titres</h2>
+      <ul id="mine" class="results"></ul>
+    </section>
+
+    <section class="card">
+      <h2>À suivre</h2>
+      <ol id="queue" class="queue"></ol>
+      <p id="queue-empty" class="small muted">La file est vide : ton titre passera juste après celui-ci</p>
+    </section>
+
+    <!-- 4. Install on the home screen: optional, so last -->
     <section id="install" class="card hidden">
       <h2>Pauliste sur ton téléphone</h2>
-      <button id="install-btn" class="big"><svg class="ico"><use href="#i-download"/></svg>Ajouter à l'écran d'accueil</button>
+      <button id="install-btn" class="secondary big"><svg class="ico"><use href="#i-download"/></svg>Ajouter à l'écran d'accueil</button>
       <p id="install-android-hint" class="guide hidden">
         Ensuite, partage tes titres depuis Spotify, Deezer ou YouTube → <b>Pauliste</b>.
       </p>
@@ -104,45 +139,6 @@
       <h2>Partager depuis Spotify ou Deezer sur iPhone</h2>
       <p class="guide">Installe le raccourci <b>« Ajouter à la soirée »</b> : il apparaîtra dans le menu Partager de tes applis.</p>
       <a id="shortcut-link" href="#"><button class="secondary big" type="button">Installer le raccourci</button></a>
-    </section>
-
-    <!-- 3. Tokens + add -->
-    <section class="card">
-      <div class="purse">
-        <div><span id="balance" class="n">–</span><span id="balance-label" class="unit">jetons</span></div>
-        <div id="dots" class="coins" aria-hidden="true"></div>
-      </div>
-      <div id="next"></div>
-    </section>
-
-    <section class="card">
-      <h2>Ajouter un titre</h2>
-      <form id="add-form" class="search" role="search">
-        <svg class="ico"><use href="#i-search"/></svg>
-        <input id="link" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false"
-               placeholder="Titre, artiste ou lien" aria-label="Chercher un titre ou coller un lien">
-      </form>
-      <div id="sources" class="sources" role="group" aria-label="Chercher dans">
-        <button type="button" data-source="" aria-pressed="true">Tout</button>
-        <button type="button" data-source="spotify" aria-pressed="false">Spotify</button>
-        <button type="button" data-source="subsonic" aria-pressed="false">Bibliothèque</button>
-        <button type="button" data-source="youtube" aria-pressed="false">YouTube</button>
-      </div>
-      <div id="search-status" class="small muted hidden"></div>
-      <ul id="results" class="results"></ul>
-      <p class="hint" id="share-hint">Tu peux aussi partager un titre depuis Spotify, Deezer ou YouTube.</p>
-      <button id="paste" class="link hidden" type="button"><svg class="ico sm"><use href="#i-clipboard"/></svg>Coller un lien</button>
-    </section>
-
-    <section id="mine-card" class="card hidden">
-      <h2>Mes titres</h2>
-      <ul id="mine" class="results"></ul>
-    </section>
-
-    <section class="card">
-      <h2>À suivre</h2>
-      <ol id="queue" class="queue"></ol>
-      <p id="queue-empty" class="small muted">La file est vide : ton titre passera juste après celui-ci</p>
     </section>
   </div>
 </main>

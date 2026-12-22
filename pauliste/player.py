@@ -22,6 +22,7 @@ from .i18n import tr
 from .models import QueueItem
 from .mopidy import MopidyError, MopidyLoadError
 from .party import Party, _duplicate
+from .refusals import FINAL, REASONS, Refusals
 from .resolve import ResolveError, Resolver
 
 log = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ END_TOLERANCE_MS = 5000
 AHEAD = 2  # tracks given to Mopidy after the current one
 LOCK_MS = 15000  # near the end Mopidy may already be loading the next track: leave it alone
 PLAN_RETRY_S = 30
+REASON_MAX_AGE_S = 600  # an older refusal does not explain a failure now
 FALLBACK_TRIES = 5  # Spotify tracks looked up on YouTube per tick before giving the lock back
 
 
@@ -54,6 +56,8 @@ class Player:
         rng: random.Random | None = None,
         listening: Callable[[], bool] | None = None,
         on_skip: Callable[[], None] | None = None,
+        refusals: Refusals | None = None,
+        wall: Callable[[], float] = time.time,
     ):
         self.party = party
         self.mopidy = mopidy
@@ -64,6 +68,9 @@ class Player:
         self.rng = rng or random.Random()
         self.listening = listening  # None: Mopidy plays on its own sound card
         self.on_skip = on_skip
+        self.refusals = refusals or Refusals(None)
+        self.wall = wall  # the clock of the refusals, written by another container
+        self._asked_at = 0.0  # when Mopidy was asked to play the current track
         self._absent_since: float | None = None  # laptop gone during the current track
         self.current: QueueItem | None = None
         self._started_at = 0.0
@@ -161,7 +168,7 @@ class Player:
             return
 
         if not self._seen_playing:
-            if now - self._started_at >= START_TIMEOUT_S:
+            if now - self._started_at >= START_TIMEOUT_S or (state == "stopped" and self._refused(self.current, self._asked_at)):
                 await self._failed("no_start")
             return
 
@@ -314,6 +321,7 @@ class Player:
                     self.party.set_now_playing(None)
                     return
             self.current = item
+            self._asked_at = self.wall()
             self.party.set_now_playing(item)
             plan, self._plan, self._planned, self._tlid = self._plan, [], {}, None
             if loaded is not None and await self.mopidy.play_tlid(loaded):
@@ -354,10 +362,18 @@ class Player:
         self.party.set_now_playing(None)
         await self._advance()
 
+    def _refused(self, item: QueueItem, since: float) -> bool:
+        """YouTube refused it for good since then: no use waiting. Only asked once Mopidy says it
+        does not play; a refusal of an earlier attempt does not count."""
+        return self.refusals.reason(item.track, since) in FINAL
+
     def _report_failure(self, item: QueueItem) -> None:
-        self.party.refund_failed(item)
+        why = self.refusals.reason(item.track, self.wall() - REASON_MAX_AGE_S)
+        self.party.refund_failed(item, why)
         self.party.drop_play(item.id)
-        self.party.alert(tr("Titre illisible, passé : {track}", track=f"{item.track.title} — {item.track.artist}"))
+        self.party.alert(
+            tr("Titre illisible ({why}), passé : {track}", why=tr(REASONS[why]), track=f"{item.track.title} — {item.track.artist}")
+            if why else tr("Titre illisible, passé : {track}", track=f"{item.track.title} — {item.track.artist}"))
 
     def _fallback_sources(self) -> list[str]:
         """The host's playlists (host page) win over the FALLBACK_URIS setting."""

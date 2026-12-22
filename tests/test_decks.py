@@ -1,4 +1,5 @@
 import asyncio
+import json
 import random
 
 import httpx
@@ -9,6 +10,7 @@ from pauliste.fairqueue import FairQueue
 from pauliste.models import Track
 from pauliste.mopidy import MopidyBusy
 from pauliste.party import Party
+from pauliste.refusals import Refusals
 from pauliste.resolve import Resolver
 from pauliste.store import Store
 from pauliste.tokens import TokenBook
@@ -775,3 +777,49 @@ async def test_a_one_track_playlist_still_plays_after_a_guest_chose_that_track(e
     e.a.state_value = "stopped"
     await e.tick(e.a, 100000)
     assert e.party.now_playing.track == T[0] and e.party.now_playing.guest_id is None
+
+
+# ---- refused by YouTube -------------------------------------------------------------------
+BAD = Track("youtube:video:HtVdAasjOgU", "Interdit", "X", "youtube", 100000)
+
+
+def refuse(e, tmp_path, why, at):
+    (tmp_path / "b.json").write_text(json.dumps({"problems": {}, "refused": {"HtVdAasjOgU": [why, at]}}))
+    e.player.refusals, e.player.wall = Refusals(tmp_path), lambda: e.clock.t
+
+
+async def with_bad(e, *tracks):
+    for deck in (e.a, e.b):
+        deck.add(BAD)
+        deck.unplayable.add(BAD.uri)
+    await e.add(*tracks)
+
+
+async def test_refused_next_track_is_skipped_at_once_with_the_reason(env, tmp_path):
+    e = env
+    await with_bad(e, T[0], BAD, T[1])
+    refuse(e, tmp_path, "age", e.clock.t + 1000)
+    await e.start()
+    await e.tick(e.a, 1000)
+    await e.tick(e.a, 1250)
+    assert e.party.alerts == ["Titre illisible (limite d'âge), passé : Interdit — X"]
+    assert e.party.now_playing.track == T[0] and e.b.played[-1] == T[1].uri
+    assert e.party.mine(e.party.guest("a").id)[-1]["reason"] == "limite d'âge"
+
+
+async def test_refused_first_track_is_skipped_at_once(env, tmp_path):
+    e = env
+    await with_bad(e, BAD, T[0])
+    refuse(e, tmp_path, "private", e.clock.t + 1000)
+    await e.start()
+    assert e.party.now_playing.track == T[0]
+
+
+@pytest.mark.parametrize("why, late", [("age", False), ("blocked", True)])
+async def test_an_old_or_passing_refusal_does_not_skip_at_once(env, tmp_path, why, late):
+    e = env
+    await with_bad(e, BAD, T[0])
+    refuse(e, tmp_path, why, e.clock.t + (1000 if late else -5))
+    await e.start()
+    await e.tick()
+    assert e.party.now_playing.track == BAD

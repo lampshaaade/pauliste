@@ -41,6 +41,8 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
 - Le même volume d'un titre à l'autre, pour les titres YouTube (il faut les deux lecteurs). Chacun est mesuré en entier
   avant de passer : une intro douce reste douce.
 - L'historique des soirées passées, avec les mêmes exports.
+- Un titre illisible est passé et remboursé, et son invité est prévenu. Si YouTube refuse une vidéo pour de bon (limite
+  d'âge, vidéo privée, bloquée dans le pays), elle est passée aussitôt, avec la raison affichée.
 - Des playlists de secours prennent le relais quand la file est vide. Leur prochain titre s'affiche partout, avec la
   mention « Auto ».
 - Des avertissements si le serveur Subsonic est injoignable, si Spotify est déconnecté au démarrage ou si les
