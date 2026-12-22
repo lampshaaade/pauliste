@@ -6,14 +6,16 @@
 
 Pauliste is a self-hosted jukebox for house parties. Guests scan a code on the TV, pick a song on their phone and
 spend a token. The queue takes turns between guests, tracks crossfade into each other, and the laptop plugged into
-your amp plays it all while the TV shows what's on.
+your amp plays it all while the TV shows what's on. Afterwards, everyone can go through what was played, like their
+favourites and take the playlist home.
 
 <img src="docs/images/ecran.gif" alt="TV screen in action: live spectrum, then a crossfade to the next track" width="800">
 
 <p>
-  <img src="docs/images/invite.png" alt="Guest page: current track and tokens" width="260">
-  <img src="docs/images/recherche.png" alt="Guest page: search results and queue" width="260">
-  <img src="docs/images/hote.png" alt="Host page: playback controls and queue" width="260">
+  <img src="docs/images/invite.png" alt="Guest page: current track and tokens" width="200">
+  <img src="docs/images/recherche.png" alt="Guest page: search results and queue" width="200">
+  <img src="docs/images/hote.png" alt="Host page: playback controls and queue" width="200">
+  <img src="docs/images/historique.png" alt="History page: past tracks, likes and exports" width="200">
 </p>
 
 The app itself is in French for now.
@@ -26,6 +28,8 @@ The app itself is in French for now.
 - Once added to the home screen, Pauliste shows up in the phone's share menu, to add a track straight from
   Spotify, Deezer or YouTube (on iPhone, through a [shortcut](docs/ios-shortcut.md), guide in French).
 - Tokens keep one person from taking over: 3 to start, one more every 20 minutes, 5 at most. A track costs one.
+- Like the current track or any past one, browse everything played during the party, and take the list home, even
+  after the party is closed: YouTube playlist, prefilled mail, share menu, CSV or text file.
 - The queue is fair: guests take turns, no matter who added the most tracks.
 
 **For the host**, on `/host` with a PIN
@@ -33,6 +37,7 @@ The app itself is in French for now.
 - Pause, seek, skip, volume and crossfade length. A light tells when the next track is loaded, so a skip fades
   instead of cutting.
 - Remove a track (the token is refunded), give or take tokens, block a guest, close the party.
+- History of past parties, with the same exports.
 - Backup playlists take over when the queue is empty.
 - Warnings when the Subsonic server is unreachable, Spotify is offline at startup or the YouTube cookies have expired.
 
@@ -129,6 +134,16 @@ a bot" in Mopidy's logs). Giving Mopidy the cookies of a YouTube account avoids 
 
 This file gives access to the account: never commit it. Cookies expire after a while, and `/host` tells you when it
 is time to export them again.
+
+### Exporting playlists
+
+Everything played is kept in `history.db`, in the app's data volume. Skipped tracks are left out, and a new party
+starts after six hours without music. The YouTube button opens links that work without an account (50 tracks per link);
+songs from your own library are looked up on YouTube first.
+
+To let the host save a party as a real, unlisted playlist, uncomment the `youtube` line of the `pauliste` service in
+`compose.yml`. The app then uses the `cookies.txt` above to **write** to that account, through the same unofficial
+request as the YouTube Music page: once more, use a secondary account.
 
 ### Variations
 

@@ -188,6 +188,7 @@ function render(s) {
 
   renderAlerts(s.alerts);
   renderNextReady(s);
+  if (s.history !== historyVersion) { historyVersion = s.history; loadHistory(); }
   // Sources in trouble (gonic down, YouTube cookies expired): shown while it lasts.
   $("health").innerHTML = (s.health || []).map((w) =>
     `<p class="banner err inline"><span>${esc(w.text)}<span class="since">depuis ${esc(new Date(w.since * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }))}</span></span></p>`).join("");
@@ -321,6 +322,78 @@ $("fallback-paste").addEventListener("submit", async (e) => {
   e.preventDefault();
   await addFallback($("fallback-link").value.trim());
   $("fallback-link").value = "";
+});
+
+// ---- history: one evening at a time, exports --------------------------------
+const TZ = -new Date().getTimezoneOffset(); // minutes ahead of UTC
+const H_SHOWN = 5;
+let hist = null, historyVersion, hShown = H_SHOWN;
+const PLAYLIST_ERRORS = {
+  signed_out: "Le compte YouTube est déconnecté : refais l'export des cookies. Les liens ci-dessous marchent sans compte.",
+  refused: "YouTube a refusé de créer la playlist. Les liens ci-dessous marchent sans compte.",
+  network: "YouTube ne répond pas. Les liens ci-dessous marchent sans compte.",
+};
+
+let histLoads = 0;
+async function loadHistory(evening) {
+  const n = ++histLoads;
+  if (evening != null && hist) hist = { ...hist, picked: true, evening }; // a refresh meanwhile keeps this choice
+  const id = evening ?? (hist && hist.picked ? hist.evening : null);
+  const { status, data } = await api("/api/host/history" + (id == null ? "" : "?evening=" + id));
+  if (status !== 200 || n !== histLoads) return;
+  if (!hist || hist.shown !== data.evening) { hShown = H_SHOWN; clearLinks(); }
+  hist = { ...data, picked: id != null, shown: data.evening };
+  renderHistory();
+}
+
+function clearLinks() { $("h-links").innerHTML = ""; $("h-note").classList.add("hidden"); }
+
+function renderHistory() {
+  const h = hist, any = h.evenings.length > 0;
+  $("history").classList.toggle("hidden", !any);
+  $("history-empty").classList.toggle("hidden", any);
+  if (!any) return;
+  if (document.activeElement !== $("evenings")) {
+    $("evenings").innerHTML = h.evenings.map((e) => `<option value="${e.id}">${esc(new Date(e.started_at * 1000).toLocaleDateString("fr-FR",
+      { weekday: "long", day: "numeric", month: "long", year: "numeric" }))} (${e.count} titre${e.count > 1 ? "s" : ""})</option>`).join("");
+    $("evenings").value = h.evening;
+  }
+  $("h-csv").href = `/api/host/export/${h.evening}.csv?tz=${TZ}`;
+  $("h-txt").href = `/api/host/export/${h.evening}.txt?tz=${TZ}`;
+  $("h-playlist").textContent = h.account ? "Créer la playlist sur mon compte YouTube" : "Préparer la playlist YouTube";
+  $("h-tracks").innerHTML = h.tracks.slice(0, hShown).map((t) => `<tr>
+      <td><span class="item"><span class="t">${esc(t.title)}</span><span class="a">${esc(t.artist)} · ${esc(t.guest_name || t.playlist || "Playlist de secours")}</span></span></td>
+      <td class="end small muted num">${t.likes ? `${t.likes} like${t.likes > 1 ? "s" : ""} · ` : ""}${esc(new Date(t.played_at * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }))}</td>
+    </tr>`).join("");
+  const rest = h.tracks.length - hShown;
+  $("h-more").classList.toggle("hidden", rest <= 0 && hShown <= H_SHOWN);
+  $("h-more").textContent = rest > 0 ? `Voir plus (${rest})` : "Voir moins";
+}
+$("evenings").addEventListener("change", (e) => { const id = Number(e.target.value); e.target.blur(); loadHistory(id); });
+$("h-more").addEventListener("click", () => { hShown = hShown < hist.tracks.length ? hShown + 20 : H_SHOWN; renderHistory(); });
+$("h-playlist").addEventListener("click", async () => {
+  const btn = $("h-playlist"), evening = hist.evening;
+  btn.disabled = true;
+  btn.textContent = "Recherche des titres sur YouTube…";
+  // Everything must be found before a playlist is saved: ask for the links first.
+  let r = await api("/api/host/playlist", { evening, tz: TZ }).catch(() => ({ status: 0, data: {} }));
+  if (r.status === 200 && hist.account && !r.data.pending && r.data.links.length)
+    r = await api("/api/host/playlist", { evening, tz: TZ, save: true }).catch(() => ({ status: 0, data: {} }));
+  btn.disabled = false;
+  renderHistory();
+  if (evening !== hist.evening) return;
+  const d = r.data;
+  if (!d.links) { banner("Impossible pour l'instant, réessaie.", false); return; }
+  if (d.error) banner(PLAYLIST_ERRORS[d.error] || "Erreur", false);
+  const all = d.saved ? [{ url: d.saved, text: "Ouvrir la playlist de mon compte" }]
+    : d.links.map((l, i) => ({ url: l.url, text: `Ouvrir dans YouTube${d.links.length > 1 ? `, partie ${i + 1}` : ""} (${l.count})` }));
+  $("h-links").innerHTML = all.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener"><button type="button" class="big">${esc(l.text)}</button></a>`).join("");
+  const notes = [];
+  if (d.saved) notes.push("Non répertoriée : seules les personnes qui ont le lien la voient. Les invités la trouvent dans leur historique.");
+  if (d.pending) notes.push(`${d.pending} titre${d.pending > 1 ? "s" : ""} encore à chercher : touche de nouveau le bouton.`);
+  if (d.missing.length) notes.push("Introuvable sur YouTube : " + d.missing.map((m) => `${m.artist} – ${m.title}`).join(", ") + ".");
+  $("h-note").textContent = notes.join(" ");
+  $("h-note").classList.toggle("hidden", !notes.length);
 });
 
 let es = null;

@@ -6,14 +6,16 @@
 
 Pauliste est un juke-box à héberger chez soi pour les soirées. Les invités scannent un code sur la télé, choisissent
 un titre sur leur téléphone et dépensent un jeton. Chacun passe à son tour, les titres s'enchaînent en fondu, et le
-laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui passe.
+laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui passe. Ensuite, chacun peut revoir ce qui a
+été joué, liker ses titres préférés et repartir avec la playlist.
 
 <img src="docs/images/ecran.gif" alt="Écran TV en action : spectre en direct, puis fondu vers le titre suivant" width="800">
 
 <p>
-  <img src="docs/images/invite.png" alt="Page invité : titre en cours et jetons" width="260">
-  <img src="docs/images/recherche.png" alt="Page invité : résultats de recherche et file d'attente" width="260">
-  <img src="docs/images/hote.png" alt="Page hôte : commandes de lecture et file d'attente" width="260">
+  <img src="docs/images/invite.png" alt="Page invité : titre en cours et jetons" width="200">
+  <img src="docs/images/recherche.png" alt="Page invité : résultats de recherche et file d'attente" width="200">
+  <img src="docs/images/hote.png" alt="Page hôte : commandes de lecture et file d'attente" width="200">
+  <img src="docs/images/historique.png" alt="Page Historique : titres passés, likes et exports" width="200">
 </p>
 
 ## Ce que ça fait
@@ -25,6 +27,8 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
   directement depuis Spotify, Deezer ou YouTube (sur iPhone, avec un [raccourci](docs/ios-shortcut.md)).
 - Les jetons évitent qu'une seule personne monopolise la musique : 3 au départ, un de plus toutes les 20 minutes,
   5 au maximum. Un titre coûte un jeton.
+- Liker le titre en cours ou un titre passé, revoir tout ce qui a été joué, et repartir avec la liste, même une fois
+  la soirée fermée : playlist YouTube, mail prérempli, menu Partager, fichier CSV ou texte.
 - La file est équitable : les invités passent chacun leur tour, quel que soit le nombre de titres ajoutés.
 
 **Pour l'hôte**, sur `/host` avec un code PIN
@@ -32,6 +36,7 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
 - Pause, avance dans le titre, titre suivant, volume et durée du fondu. Un voyant indique quand le titre suivant est
   chargé : passer fait alors un fondu au lieu d'une coupure.
 - Retirer un titre (le jeton est rendu), donner ou retirer des jetons, bloquer un invité, fermer la soirée.
+- L'historique des soirées passées, avec les mêmes exports.
 - Des playlists de secours prennent le relais quand la file est vide.
 - Des avertissements si le serveur Subsonic est injoignable, si Spotify est déconnecté au démarrage ou si les
   cookies YouTube ont expiré.
@@ -131,6 +136,16 @@ a bot » dans les journaux de Mopidy). Pour l'éviter, donnez à Mopidy les cook
 
 Ce fichier donne accès au compte : ne le mettez jamais dans git. Les cookies finissent par expirer, et `/host` vous
 prévient quand il faut refaire l'export.
+
+### Exporter les playlists
+
+Tout ce qui est joué est gardé dans `history.db`, dans le volume de données de l'app. Les titres passés avec « Passer »
+n'y sont pas, et une nouvelle soirée commence après six heures sans musique. Le bouton YouTube ouvre des liens qui
+marchent sans compte (50 titres par lien) ; les titres de votre bibliothèque sont d'abord cherchés sur YouTube.
+
+Pour que l'hôte puisse enregistrer une soirée dans une vraie playlist, non répertoriée, décommentez la ligne `youtube`
+du service `pauliste` dans `compose.yml`. L'app se sert alors du `cookies.txt` ci-dessus pour **écrire** sur ce compte,
+par la même requête non officielle que la page de YouTube Music : là encore, prenez un compte secondaire.
 
 ### Variantes
 

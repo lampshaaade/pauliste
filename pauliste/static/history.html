@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#141415">
+  <title>Historique — Pauliste</title>
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="icon" href="/static/icon-192.png">
+  <link rel="preload" href="/static/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<!-- Icons: Lucide (ISC licence) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7.5 7.5 4.5-4.5 4.5 4.5"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+</svg>
+<main>
+  <header class="top">
+    <a class="back" href="/"><svg class="ico"><use href="#i-back"/></svg>Pauliste</a>
+  </header>
+  <div id="banner" class="banner hidden" role="status"></div>
+
+  <h1 class="page-title">Historique</h1>
+  <p id="evening" class="muted"></p>
+
+  <div class="tabs" role="group" aria-label="Liste affichée">
+    <button type="button" data-what="soiree" aria-pressed="true">La soirée</button>
+    <button type="button" data-what="likes" aria-pressed="false">Mes likes</button>
+  </div>
+
+  <section id="export" class="card hidden">
+    <h2 id="export-title">Garder la liste</h2>
+    <a id="saved" class="hidden" target="_blank" rel="noopener"><button type="button" class="big"><svg class="ico"><use href="#i-list"/></svg><span id="saved-label">Playlist YouTube de la soirée</span></button></a>
+    <button id="youtube" class="secondary big" type="button"><svg class="ico"><use href="#i-list"/></svg><span>Préparer la playlist YouTube</span></button>
+    <div id="links" class="stack hidden"></div>
+    <p id="yt-note" class="hint hidden"></p>
+    <div class="actions">
+      <button id="mail" class="secondary" type="button"><svg class="ico"><use href="#i-mail"/></svg>Mail</button>
+      <button id="share" class="secondary hidden" type="button"><svg class="ico"><use href="#i-share"/></svg>Partager</button>
+      <a id="csv" download><button class="secondary" type="button"><svg class="ico"><use href="#i-download"/></svg>Tableur</button></a>
+      <a id="txt" download><button class="secondary" type="button"><svg class="ico"><use href="#i-download"/></svg>Texte</button></a>
+    </div>
+  </section>
+
+  <ul id="tracks" class="results played"></ul>
+  <p id="empty" class="muted hidden"></p>
+</main>
+<script type="module" src="/static/history.mjs"></script>
+</body>
+</html>

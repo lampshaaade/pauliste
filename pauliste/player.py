@@ -110,8 +110,9 @@ class Player:
         if self.party.closed:
             if self.current or self.party.now_playing:
                 await self.mopidy.stop()
+                heard = self.current is not None and self._seen_playing
                 self.current = None
-                self.party.set_now_playing(None)
+                self.party.end_play(heard)
             return
         if self.party.paused_at is not None:
             return  # paused by the host: nothing moves, nothing is a stall
@@ -340,6 +341,7 @@ class Player:
 
     def _report_failure(self, item: QueueItem) -> None:
         self.party.refund_failed(item)
+        self.party.drop_play(item.id)
         self.party.alert(f"Titre illisible, passé : {item.track.title} — {item.track.artist}")
 
     def _fallback_sources(self) -> list[str]:
@@ -358,6 +360,7 @@ class Player:
         misses = 0
         for _ in range(2):  # refill once if exhausted
             images = {f["uri"]: f.get("image") for f in self.party.fallback}
+            names = {f["uri"]: f.get("name") for f in self.party.fallback}
             while self._fallback:
                 uri, playlist = self._fallback.pop(0)
                 track = await self.library.lookup(uri)
@@ -372,7 +375,7 @@ class Player:
                             if misses >= FALLBACK_TRIES:
                                 return None  # the rest of the list waits for the next tick
                             continue
-                    return QueueItem(secrets.token_hex(4), track, None, self.party.clock())
+                    return QueueItem(secrets.token_hex(4), track, None, self.party.clock(), names.get(playlist))
             await self._load_fallback()
             if not self._fallback:
                 return None
@@ -401,6 +404,7 @@ class Player:
             if now is None and self.listening and not self.listening():
                 return False  # nothing to skip, and nobody to hear the next one
             self.party.set_paused(False)  # a skip plays the next track
+            self.party.skipping = now.id if now else None
             try:
                 if self.on_skip:  # silence now: loading the next track can take seconds
                     await self.mopidy.stop()
@@ -408,6 +412,8 @@ class Player:
                 await self._advance()
             except MopidyError:
                 self.party.set_mopidy_ok(False)
+            finally:
+                self.party.skipping = None
             return True
 
     async def seek(self, item_id: str, position_ms: int) -> bool:

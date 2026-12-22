@@ -228,6 +228,32 @@ async def test_skip_crossfades_to_the_ready_track(env):
     # where it is heard instead of stopping dead before the fade.
     assert e.laptop["flushes"] == 0
     assert e.party.now_playing.track == T[1] and e.b.state_value == "playing"
+    h = e.party.history
+    assert h.tracks(h.current_evening()) == []  # skipped: not part of the evening
+
+
+async def test_a_skip_whose_next_track_is_late_does_not_replay_the_skipped_one(env):
+    e = env
+    await e.add(T[0])
+    await e.start()
+
+    async def late():
+        raise MopidyBusy("search")
+    e.player._next_fallback = late
+    assert await e.player.skip() is True
+    assert e.party.now_playing is None
+    h = e.party.history
+    assert h.tracks(h.current_evening()) == []
+
+
+async def test_a_track_that_fades_out_by_itself_is_in_the_history(env):
+    e = env
+    await e.add(T[0], T[1])
+    await prepared_more(e)
+    await e.tick(e.a, 94000)
+    assert e.party.now_playing.track == T[1]
+    h = e.party.history
+    assert [r["uri"] for r in h.tracks(h.current_evening())] == [T[0].uri]
 
 
 @pytest.mark.parametrize(("setting", "fade"), [(2, 2.0), (0, 0.0)])

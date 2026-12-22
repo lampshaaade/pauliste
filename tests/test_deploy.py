@@ -130,7 +130,9 @@ def test_compose_files_hand_the_cookie_folder_to_both_decks():
         if path.name != "compose.yml" and not path.exists():
             continue  # a private deployment's file, not in the public repository
         text = path.read_text(encoding="utf-8")
-        assert text.count(f"{folder}:/etc/pauliste/youtube:ro") == 2, path
+        mount = f"- {folder}:/etc/pauliste/youtube:ro"
+        assert text.count(f"      {mount}") == 2, path
+        assert text.count(f"      # {mount}") == 1, path  # the web app only gets it if the host opts in
 
 
 def _trim():

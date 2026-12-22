@@ -103,6 +103,23 @@
     </section>
 
     <section class="section">
+      <h2>Historique</h2>
+      <p id="history-empty" class="small muted">Aucun titre joué pour l'instant</p>
+      <div id="history" class="hidden">
+        <select id="evenings" aria-label="Soirée"></select>
+        <div class="actions">
+          <a id="h-csv" download><button class="secondary" type="button">Tableur</button></a>
+          <a id="h-txt" download><button class="secondary" type="button">Texte</button></a>
+        </div>
+        <button id="h-playlist" class="secondary big sub" type="button">Préparer la playlist YouTube</button>
+        <div id="h-links" class="stack"></div>
+        <p id="h-note" class="hint hidden"></p>
+        <table id="h-tracks"></table>
+        <button id="h-more" class="link hidden" type="button"></button>
+      </div>
+    </section>
+
+    <section class="section">
       <h2>Alertes</h2>
       <ol id="alerts" class="queue small"></ol>
       <p id="alerts-empty" class="small muted">Rien à signaler</p>

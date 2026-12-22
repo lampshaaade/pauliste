@@ -115,8 +115,9 @@ class DeckPlayer(Player):
         if self.party.closed:
             if self.current or self.party.now_playing:
                 await self._stop_all()
+                heard = self.current is not None and self._seen_playing
                 self.current = None
-                self.party.set_now_playing(None)
+                self.party.end_play(heard)
             return
         if self.party.paused_at is not None:
             return  # paused by the host: nothing moves, nothing is a stall
@@ -389,6 +390,7 @@ class DeckPlayer(Player):
                 for i in self._sounding():  # a skip plays the next track: the fade needs the old one running
                     await self._deck(i).resume()
                 self.party.set_paused(False)
+            self.party.skipping = now.id if now else None
             try:
                 if self._fading_from is None and self._idle_ready and self.current is not None:
                     # the laptop keeps its buffer: the current track fades out from where it is heard
@@ -399,8 +401,13 @@ class DeckPlayer(Player):
                     await self._stop_all()
                     self.current = None
                     await self._advance()
-            except MopidyError:
-                self.party.set_mopidy_ok(False)
+            except MopidyError as e:
+                if not isinstance(e, MopidyBusy):
+                    self.party.set_mopidy_ok(False)
+                if self.current is None and now is not None and self.party.now_playing is now:
+                    self.party.set_now_playing(None)  # the next tick picks a track, not the skipped one again
+            finally:
+                self.party.skipping = None
             return True
 
     def _can_seek(self) -> bool:

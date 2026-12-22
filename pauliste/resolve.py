@@ -132,6 +132,7 @@ class Resolver:
             duration_ms=match.duration_ms,
             source="youtube",
             image=track.image or match.image,
+            album=track.album or match.album,
             origin=track.uri if track.source == "spotify" else None,
         )
 
@@ -166,6 +167,7 @@ class Resolver:
             source="youtube",
             duration_ms=int(data.get("duration") or 0) * 1000 or None,
             image=(data.get("album") or {}).get("cover_big"),
+            album=(data.get("album") or {}).get("title"),
         ))
 
     async def _subsonic_share(self, share_id: str) -> Track:

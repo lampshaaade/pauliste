@@ -16,6 +16,7 @@ const MESSAGES = {
   closed: () => "La soirée est terminée. Merci d'être venu·e.",
   network: () => "Connexion perdue, réessaie.",
   unavailable: () => "Le lecteur redémarre, réessaie dans un instant.",
+  not_likable: () => "Ce titre vient d'être passé, il ne peut plus être liké.",
   source_down: () => "Cette source ne répond pas pour l'instant. Essaie Tout.",
 };
 const ADDED = "Ajouté. Il passera à ton tour.";
@@ -37,6 +38,7 @@ let me = null;
 let nextAt = null; // epoch ms of the next token
 let installEvent = null;
 let config = {};
+let likes = new Set(); // ids of the tracks this guest liked
 
 function minutes(seconds) {
   return Math.max(1, Math.ceil((seconds || 0) / 60));
@@ -95,6 +97,7 @@ function renderMe() {
   if (!joined) return;
   $("me-name").textContent = me.guest.name;
   $("me-name").classList.remove("hidden");
+  if (me.liked) { likes = new Set(me.liked); renderLike(); }
   const n = me.balance;
   $("balance").textContent = n;
   $("balance-label").textContent = n > 1 ? "jetons" : "jeton";
@@ -116,8 +119,11 @@ function tickNext() {
   el.textContent = `Prochain jeton dans ${minutes(s)} min`;
 }
 
+let likeSeq = 0; // likes asked for: an answer from before a tap must not undo it
 async function refreshMe() {
+  const seq = likeSeq;
   const { status, data } = await api("/api/me");
+  if (seq !== likeSeq) delete data.liked;
   if (status === 200) { me = data; renderMe(); }
 }
 
@@ -225,7 +231,30 @@ function renderNow(s) {
     if (!url) showCover(null);
     else { const pic = new Image(); pic.onload = () => seq === coverSeq && showCover(url); pic.onerror = () => seq === coverSeq && showCover(null); pic.src = url; }
   }
+  renderLike();
   renderProgress();
+}
+
+function renderLike() {
+  const t = nowState && nowState.now_playing, btn = $("like");
+  btn.classList.toggle("hidden", !t || !!(me && me.guest && me.guest.banned));
+  btn.setAttribute("aria-pressed", String(!!t && likes.has(t.id)));
+}
+
+async function toggleLike() {
+  const t = nowState && nowState.now_playing;
+  if (!t) return;
+  const liked = !likes.has(t.id);
+  const mark = (on) => { if (on) likes.add(t.id); else likes.delete(t.id); renderLike(); };
+  likeSeq++;
+  mark(liked);
+  try {
+    const { status, data } = await api("/api/like", { id: t.id, liked });
+    if (status !== 200) { mark(!liked); banner(errorText(data.error), false); }
+  } catch (_) {
+    mark(!liked);
+    banner(MESSAGES.network(), false);
+  }
 }
 
 function renderProgress() {
@@ -377,6 +406,7 @@ function handleQuery() {
 
 async function start() {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  $("like").addEventListener("click", toggleLike);
   $("join-form").addEventListener("submit", join);
   $("add-form").addEventListener("submit", add);
   $("link").addEventListener("input", onSearchInput);

@@ -22,16 +22,19 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 
 from .art import ArtFinder, art_url
+from .exports import YouTubeMatcher, ids_key, known_ids, link_of, local_time, playlist_links, to_csv, to_text
 from .health import Health
 from .audio import AudioHub, Listener
 from .config import Settings
 from .links import parse_playlist
+from .models import Track
 from .mopidy import MopidyError
 from .party import Party
 from .player import Player
 from .ratelimit import RateLimiter
 from .resolve import SEARCH_SOURCES
 from .spectrum import Analyzer, pcm_client, spectrum_events
+from .youtube_account import AccountError, YouTubeAccount
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +42,11 @@ STATIC = Path(__file__).parent / "static"
 YEAR = 365 * 24 * 3600
 PUBLIC_PATHS = ("/healthz", "/manifest.webmanifest", "/sw.js", "/host")
 PUBLIC_PREFIXES = ("/static/", "/api/host/", "/api/player/")
+# Still open to the guests once the party is closed: that is when they take the list home.
+AFTER_PATHS = ("/historique", "/api/history", "/api/like", "/api/playlist", "/api/art")
+AFTER_PREFIXES = ("/api/export/",)
+MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
+          "novembre", "décembre")
 PRESENCE_S = 1.0
 
 NO_CODE_HTML = """<!doctype html><html lang="fr"><meta charset="utf-8">
@@ -49,7 +57,8 @@ NO_CODE_HTML = """<!doctype html><html lang="fr"><meta charset="utf-8">
 CLOSED_HTML = """<!doctype html><html lang="fr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Pauliste</title>
 <body style="font-family:system-ui;text-align:center;padding:3em 1em;background:#141415;color:#fff">
-<h1>🌙 Pauliste</h1><p>La soirée est terminée, merci d'être venu·e !</p></body></html>"""
+<h1>🌙 Pauliste</h1><p>La soirée est terminée, merci d'être venu·e !</p>
+<p><a href="/historique" style="color:#fff">Revoir les titres joués et tes likes</a></p></body></html>"""
 
 
 def client_ip(request) -> str:
@@ -179,6 +188,13 @@ def create_app(
 
     @app.middleware("http")
     async def gate(request: Request, call_next):
+        resp = await guard(request, call_next)
+        # Without this, browsers guess: an old page after the party closed, or an old script after an update.
+        if not is_api(request.url.path):
+            resp.headers.setdefault("Cache-Control", "no-cache")
+        return resp
+
+    async def guard(request: Request, call_next):
         path = request.url.path
         params = dict(request.query_params)
         if params.get("code") == settings.party_code:
@@ -202,7 +218,7 @@ def create_app(
             if is_api(path):
                 return JSONResponse({"error": "no_party"}, status_code=403)
             return HTMLResponse(NO_CODE_HTML, status_code=403)
-        if party.closed:
+        if party.closed and path not in AFTER_PATHS and not path.startswith(AFTER_PREFIXES):
             if is_api(path):
                 return JSONResponse({"error": "closed"}, status_code=403)
             return HTMLResponse(CLOSED_HTML, status_code=403)
@@ -221,6 +237,7 @@ def create_app(
             "balance": party.tokens.balance(g.id),
             "seconds_to_next": party.tokens.seconds_to_next(g.id),
             "cap": party.tokens.cap,
+            "liked": party.history.liked_ids(g.id),
         }
 
     # ---- pages --------------------------------------------------------
@@ -235,6 +252,10 @@ def create_app(
     @app.get("/host")
     async def host_page():
         return FileResponse(STATIC / "host.html")
+
+    @app.get("/historique")
+    async def history_page():
+        return FileResponse(STATIC / "history.html")
 
     @app.get("/screen")
     async def screen_page():
@@ -393,6 +414,95 @@ def create_app(
         result = await party.add(device, shared)
         target = f"/?added={result.item.id}" if result.ok else f"/?error={result.error}"
         return RedirectResponse(target, status_code=303)
+
+    # ---- history, likes, exports ----------------------------------------
+    matcher = YouTubeMatcher(party.history, party.resolver)
+    account = YouTubeAccount(settings.youtube_cookies)
+    like_limit = RateLimiter(60, 60)
+    playlist_limit = RateLimiter(6, 60)
+    saving = asyncio.Lock()  # two taps must not create two playlists
+
+    def track_view(row: dict) -> dict:
+        t = Track(row["uri"], row["title"], row["artist"], row["source"], image=row["image"])
+        keep = ("id", "title", "artist", "album", "played_at", "guest_name", "playlist", "likes", "liked")
+        return {**{k: row[k] for k in keep}, "image": art_url(t), "link": link_of(row)}
+
+    def evening_view(evening: dict) -> dict:
+        return {k: evening[k] for k in ("id", "started_at", "playlist_url")}
+
+    def guest_id(request: Request) -> str:
+        g = party.guest(device_of(request) or "")
+        return g.id if g else ""
+
+    def rows_of(what: str, guest: str) -> list[dict] | None:
+        """The evening, or this guest's likes, in the order they were played."""
+        if what == "soiree":
+            return party.history.tracks(party.history.current_evening())[::-1]
+        if what == "likes" and guest:
+            return party.history.liked_by(guest)[::-1]
+        return None
+
+    def offset(tz: int) -> int:
+        """Minutes ahead of UTC, from the browser: the server does not know the guests' clock."""
+        return max(-840, min(840, tz))
+
+    def day(at: float, tz: int) -> str:
+        d = local_time(at, offset(tz))
+        return f"{d.day} {MONTHS[d.month - 1]} {d.year}"
+
+    def export_file(rows: list[dict], fmt: str, name: str, heading: str, tz: int) -> Response:
+        if fmt == "csv":
+            body, kind = to_csv(rows, offset(tz)), "text/csv"
+        elif fmt == "txt":
+            body, kind = to_text(heading, rows, offset(tz)), "text/plain"
+        else:
+            return JSONResponse({"error": "bad_format"}, status_code=404)
+        stamp = local_time(rows[0]["played_at"] if rows else party.clock(), offset(tz)).strftime("%Y-%m-%d")
+        return Response(body.encode(), media_type=f"{kind}; charset=utf-8", headers={
+            "Content-Disposition": f'attachment; filename="pauliste-{name}-{stamp}.{fmt}"', "Cache-Control": "no-store"})
+
+    @app.get("/api/history")
+    async def history(request: Request):
+        guest, h = guest_id(request), party.history
+        evening = h.current_evening()
+        rows, about = h.tracks(evening, guest), h.evening(evening)
+        if about:
+            about = {**evening_view(about), "playlist_current": about["playlist_key"] == ids_key(known_ids(rows[::-1]))}
+        return {
+            "guest": bool(guest) and not party.guests[guest].banned,
+            "evening": about,
+            "tracks": [track_view(r) for r in rows],
+            "likes": [track_view(r) for r in h.liked_by(guest)] if guest else [],
+        }
+
+    @app.post("/api/like")
+    async def like(request: Request, body: dict = Body(...)):
+        device = device_of(request) or ""
+        if not like_limit.hit(device or client_ip(request)):
+            return JSONResponse({"ok": False, "error": "slow_down"}, status_code=429)
+        ok = party.like(device, str(body.get("id", "")), body.get("liked") is not False)
+        return JSONResponse({"ok": ok} if ok else {"ok": False, "error": "not_likable"}, status_code=200 if ok else 400)
+
+    @app.get("/api/export/{what}.{fmt}")
+    async def export(request: Request, what: str, fmt: str, tz: int = 0):
+        rows = rows_of(what, guest_id(request))
+        if rows is None:
+            return JSONResponse({"error": "no_guest" if what == "likes" else "bad_export"}, status_code=404)
+        when = day(rows[0]["played_at"], tz) if rows else ""
+        heading = "Mes titres préférés, Pauliste" if what == "likes" else f"Pauliste, soirée du {when}"
+        return export_file(rows, fmt, what, heading, tz)
+
+    @app.post("/api/playlist")
+    async def playlist(request: Request, body: dict = Body(...)):
+        """YouTube playlist links, no account needed."""
+        rows = rows_of(str(body.get("what", "")), guest_id(request))
+        if rows is None:
+            return JSONResponse({"error": "bad_export"}, status_code=404)
+        if not playlist_limit.hit(device_of(request) or client_ip(request)):
+            return JSONResponse({"error": "slow_down"}, status_code=429)
+        found, missing, pending = await matcher.match(rows)
+        links = [{"url": url, "count": n} for url, n in playlist_links(found)]
+        return {"links": links, "missing": missing, "pending": pending}
 
     # ---- laptop playing the sound --------------------------------------
     def may_play(conn: Request | WebSocket) -> bool:
@@ -572,6 +682,53 @@ def create_app(
         party.set_closed(bool(body.get("closed", True)))
         return {"ok": True}
 
+    @app.get("/api/host/history", dependencies=[host])
+    async def host_history(evening: int | None = None):
+        h = party.history
+        evenings = h.evenings()
+        chosen = evening if evening is not None else (evenings[0]["id"] if evenings else None)
+        return {"evenings": evenings, "evening": chosen, "tracks": [track_view(r) for r in h.tracks(chosen)],
+                "account": account.enabled}
+
+    @app.get("/api/host/export/{evening}.{fmt}", dependencies=[host])
+    async def host_export(evening: int, fmt: str, tz: int = 0):
+        rows = party.history.tracks(evening)[::-1]
+        if not rows:
+            return JSONResponse({"error": "bad_export"}, status_code=404)
+        return export_file(rows, fmt, "soiree", f"Pauliste, soirée du {day(rows[0]['played_at'], tz)}", tz)
+
+    @app.post("/api/host/playlist", dependencies=[host])
+    async def host_playlist(body: dict = Body(...)):
+        """Links for that evening; with save, a real playlist on the host's YouTube account."""
+        try:
+            evening, tz = int(body.get("evening")), int(body.get("tz") or 0)
+        except (TypeError, ValueError, OverflowError):
+            return JSONResponse({"error": "bad_export"}, status_code=400)
+        h = party.history
+        rows = h.tracks(evening)[::-1]
+        if not rows:
+            return JSONResponse({"error": "bad_export"}, status_code=404)
+        found, missing, pending = await matcher.match(rows)
+        out = {"links": [{"url": u, "count": n} for u, n in playlist_links(found)], "missing": missing,
+               "pending": pending, "saved": None}
+        if body.get("save") and found:
+            if not account.enabled:
+                return JSONResponse({**out, "error": "no_account"}, status_code=400)
+            key = ids_key(found)
+            async with saving:
+                known = h.evening(evening)
+                if known["playlist_key"] == key:  # nothing new since: the same playlist
+                    out["saved"] = known["playlist_url"]
+                else:
+                    try:
+                        title = f"Pauliste, soirée du {day(rows[0]['played_at'], tz)}"
+                        out["saved"] = await account.create(title, "Les titres joués, dans l'ordre.", found)
+                    except AccountError as e:
+                        return JSONResponse({**out, "error": str(e)}, status_code=502)
+                    h.set_playlist(evening, out["saved"], key)
+                    party.history_version += 1
+        return out
+
     return app
 
 
@@ -599,6 +756,7 @@ def main() -> FastAPI:
     import httpx
 
     from .fairqueue import FairQueue
+    from .history import History
     from .mopidy import MopidyClient
     from .resolve import Resolver, SubsonicCreds
     from .store import Store
@@ -613,15 +771,17 @@ def main() -> FastAPI:
         creds = SubsonicCreds(settings.subsonic_url, settings.subsonic_user, settings.subsonic_password)
     resolver = Resolver(mopidy, http, creds)
     store = Store(Path(settings.data_dir) / "state.json")
+    history = History.open(Path(settings.data_dir) / "history.db")
     saved = store.load()
     if saved:
-        party = Party.restore(saved, resolver, store)
+        party = Party.restore(saved, resolver, store, history=history)
     else:
         party = Party(
             TokenBook(settings.tokens_initial, settings.tokens_refill_minutes * 60, settings.tokens_cap),
             FairQueue(),
             resolver,
             store,
+            history=history,
         )
     hub = AudioHub(settings.audio_buffer_s) if settings.audio_source else None
     analyzer = Analyzer()

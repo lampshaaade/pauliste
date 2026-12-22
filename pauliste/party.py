@@ -10,6 +10,7 @@ from typing import Callable
 
 from .art import art_url
 from .fairqueue import FairQueue
+from .history import History
 from .links import parse_link
 from .match import same_song
 from .models import Guest, QueueItem, Track
@@ -61,12 +62,16 @@ class Party:
         resolver: Resolver,
         store: Store,
         clock: Callable[[], float] = time.time,
+        history: History | None = None,
     ):
         self.tokens = tokens
         self.queue = queue
         self.resolver = resolver
         self.store = store
         self.clock = clock
+        self.history = history or History()  # in memory unless given a file
+        self.history_version = 0  # tells the pages to read it again
+        self.skipping: str | None = None  # item the host is skipping right now
         self.guests: dict[str, Guest] = {}  # guest id -> Guest
         self._devices: dict[str, str] = {}  # device token -> guest id
         self.now_playing: QueueItem | None = None
@@ -231,8 +236,35 @@ class Party:
             self.now_playing_since = None
         elif self.now_playing is None or self.now_playing.id != item.id:
             self.now_playing_since = self.clock()
+        if self.now_playing is not None and (item is None or item.id != self.now_playing.id):
+            self.history.finish(self.clock())
+            if self.now_playing.id == self.skipping:
+                self.history.drop(self.skipping)
+            self.history_version += 1
+        if item is not None:
+            guest = self.guests.get(item.guest_id) if item.guest_id else None
+            self.history.start(item, self.clock(), guest.name if guest else None)
         self.now_playing = item
         self._changed()
+
+    def end_play(self, heard: bool) -> None:
+        """The party closes: the track counts only if it was heard."""
+        if self.now_playing is not None and not heard:
+            self.history.drop(self.now_playing.id)
+        self.set_now_playing(None)
+
+    def drop_play(self, item_id: str) -> None:
+        """Skipped or unplayable: it leaves the history."""
+        self.history.drop(item_id)
+        self.history_version += 1
+        self._changed()
+
+    def like(self, device_id: str, item_id: str, liked: bool) -> bool:
+        """Only the track playing and those already played can be liked."""
+        guest = self.guest(device_id)
+        if guest is None or guest.banned:
+            return False
+        return self.history.like(guest.id, item_id, liked, self.clock())
 
     def replace_track(self, item_id: str, track: Track) -> None:
         self.queue.replace_track(item_id, track)
@@ -314,6 +346,7 @@ class Party:
             "now_playing_since": self.now_playing_since,
             "paused_at": self.paused_at,
             "server_time": self.clock(),
+            "history": self.history_version,
         }
 
     def host_state(self) -> dict:
@@ -377,9 +410,10 @@ class Party:
 
     @classmethod
     def restore(
-        cls, d: dict, resolver: Resolver, store: Store, clock: Callable[[], float] = time.time
+        cls, d: dict, resolver: Resolver, store: Store, clock: Callable[[], float] = time.time,
+        history: History | None = None,
     ) -> "Party":
-        party = cls(TokenBook.from_dict(d["tokens"], clock), FairQueue.from_dict(d["queue"]), resolver, store, clock)
+        party = cls(TokenBook.from_dict(d["tokens"], clock), FairQueue.from_dict(d["queue"]), resolver, store, clock, history)
         party.guests = {g["id"]: Guest.from_dict(g) for g in d["guests"]}
         party._devices = dict(d["devices"])
         party.now_playing = QueueItem.from_dict(d["now_playing"]) if d.get("now_playing") else None

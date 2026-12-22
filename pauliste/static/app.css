@@ -204,6 +204,30 @@ ol.queue li.numbered::before { counter-increment: q; content: counter(q); width:
 .item .a { color: var(--text-2); font-size: 14px; line-height: 20px; }
 .by { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
 
+/* ---- likes and history ---------------------------------------------------- */
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+.actions button { width: 100%; }
+.actions > :only-child { grid-column: span 2; }
+button.heart .ico { transition: fill 150ms var(--ease), color 150ms var(--ease); }
+button.heart[aria-pressed="true"] .ico { color: var(--accent); fill: currentColor; }
+.played button.heart { flex: none; min-width: 48px; padding: 0 8px; gap: 6px; background: none; box-shadow: none; color: var(--text-2);
+  font-size: 13px; font-variant-numeric: tabular-nums; }
+.played button.heart:hover { background: var(--raised); }
+.played .src { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-title { margin: 0 0 4px; font-size: 24px; line-height: 32px; font-weight: 500; }
+.back { display: flex; align-items: center; gap: 4px; min-height: 44px; color: var(--text-2); font-size: 15px; text-decoration: none; }
+.back:hover { color: var(--text); }
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 16px 0; padding: 4px; border-radius: 12px; background: var(--deep); }
+.tabs button { height: 40px; border-radius: 8px; background: none; box-shadow: none; color: var(--text-2); }
+.tabs button:hover { color: var(--text); }
+.tabs button[aria-pressed="true"] { background: var(--raised); color: var(--text); }
+#links a, #saved { display: block; text-decoration: none; }
+#saved { margin-bottom: 8px; }
+.actions a { text-decoration: none; }
+.actions .wide { grid-column: span 2; }
+#h-tracks { table-layout: fixed; margin-top: 8px; }
+#h-tracks td.end { width: 108px; }
+
 /* ---- in-page search ------------------------------------------------------ */
 .search { position: relative; }
 .search .ico { position: absolute; left: 12px; top: 13px; color: var(--muted); pointer-events: none; }

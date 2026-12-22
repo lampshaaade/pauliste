@@ -18,6 +18,7 @@ class Track:
     image: str | None = None
     isrc: str | None = None
     origin: str | None = None  # Spotify URI of a track played through YouTube
+    album: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -47,6 +48,7 @@ class QueueItem:
     track: Track
     guest_id: str | None  # None = fallback track
     added_at: float
+    playlist: str | None = None  # name of the backup playlist it comes from
 
     def to_dict(self) -> dict:
         return {
@@ -54,8 +56,9 @@ class QueueItem:
             "track": self.track.to_dict(),
             "guest_id": self.guest_id,
             "added_at": self.added_at,
+            "playlist": self.playlist,
         }
 
     @classmethod
     def from_dict(cls, d: dict) -> "QueueItem":
-        return cls(d["id"], Track.from_dict(d["track"]), d["guest_id"], d["added_at"])
+        return cls(d["id"], Track.from_dict(d["track"]), d["guest_id"], d["added_at"], d.get("playlist"))

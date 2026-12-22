@@ -32,12 +32,16 @@ class MopidyLoadError(MopidyError):
     """Mopidy is fine but cannot load this URI (track unplayable)."""
 
 
+NO_ALBUM = "YouTube Playlist"  # what Mopidy-YouTube says of a video without an album
+
+
 def track_from_mopidy(d: dict) -> Track:
     uri = d["uri"]
     scheme = uri.split(":", 1)[0]
     if scheme not in _SOURCES:
         raise ValueError(f"source inconnue : {uri}")
     artists = d.get("artists") or []
+    album = (d.get("album") or {}).get("name") or None
     return Track(
         uri=uri,
         title=d.get("name") or uri,
@@ -45,6 +49,7 @@ def track_from_mopidy(d: dict) -> Track:
         source=_SOURCES[scheme],
         duration_ms=d.get("length"),
         isrc=d.get("isrc"),
+        album=None if album == NO_ALBUM else album,
     )
 
 
