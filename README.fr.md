@@ -8,7 +8,7 @@ Pauliste est un juke-box à héberger chez soi pour les soirées. Les invités s
 un titre sur leur téléphone et dépensent un jeton. Chacun passe à son tour, les titres s'enchaînent en fondu, et le
 laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui passe.
 
-<img src="docs/images/ecran.png" alt="Écran TV : pochette, titre, spectre et titres suivants" width="800">
+<img src="docs/images/ecran.gif" alt="Écran TV en action : spectre en direct, puis fondu vers le titre suivant" width="800">
 
 <p>
   <img src="docs/images/invite.png" alt="Page invité : titre en cours et jetons" width="260">

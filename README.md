@@ -8,7 +8,7 @@ Pauliste is a self-hosted jukebox for house parties. Guests scan a code on the T
 spend a token. The queue takes turns between guests, tracks crossfade into each other, and the laptop plugged into
 your amp plays it all while the TV shows what's on.
 
-<img src="docs/images/ecran.png" alt="TV screen: cover, title, spectrum and next tracks" width="800">
+<img src="docs/images/ecran.gif" alt="TV screen in action: live spectrum, then a crossfade to the next track" width="800">
 
 <p>
   <img src="docs/images/invite.png" alt="Guest page: current track and tokens" width="260">
