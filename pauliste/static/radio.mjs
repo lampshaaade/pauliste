@@ -1,0 +1,138 @@
+/* The party's radio on this page: the MP3 stream, with the bars of the sound being heard. */
+
+import { LaptopPlayer } from "./player.mjs";
+
+const KEEP_S = 20;     // sound already heard kept in memory
+const LATE_S = 6;      // more sound waiting than this (a pause of the browser): jump ahead
+const STUCK_MS = 8000; // no sound progress for this long: start the stream again
+
+/** How far the sound heard is behind the server: the stream starts burstS before the connection. */
+export function radioDelay(sinceConnectS, burstS, heardS) {
+  return Math.max(0, sinceConnectS + burstS - heardS);
+}
+
+export class RadioPlayer extends LaptopPlayer {
+  radio = true;
+
+  /** Must run inside a click, as for the laptop. */
+  async start() {
+    this._set("connecting");
+    this.audio = new Audio();
+    // Phones cut an audio graph when the screen locks, not a plain element: no bars of its own there.
+    if (!matchMedia("(pointer: coarse)").matches) await this._graph();
+    this.audio.onplaying = () => { this.tries = 0; this.moved = performance.now(); this._set("playing"); };
+    this.audio.onerror = this.audio.onended = () => this._again();
+    this.audio.onpause = () => { if (!this.audio.ended && this.status === "playing") this.pause(); }; // a call, headphones unplugged
+    this.timer = setInterval(() => this._watch(), 1000);
+    await this._connect();
+  }
+
+  async _graph() {
+    this.ctx = new AudioContext({ sampleRate: 48000 }); // what levels() expects
+    this.analyser = new AnalyserNode(this.ctx, { fftSize: 4096, smoothingTimeConstant: 0 });
+    this.db = new Float32Array(this.analyser.frequencyBinCount);
+    this.ctx.createMediaElementSource(this.audio).connect(this.analyser).connect(this.ctx.destination);
+    this.ctx.onstatechange = () => { if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {}); };
+    await this.ctx.resume();
+  }
+
+  /** Leaves the stream but keeps the element, so that the lock screen can start it again. */
+  pause() {
+    this.paused = true;
+    clearTimeout(this.retry);
+    this.abort?.abort();
+    this.moved = Infinity;
+    this._set("paused");
+    this.audio.pause();
+    if (!this.fed) { this.audio.removeAttribute("src"); this.audio.load(); } // or the browser keeps the connection
+  }
+
+  async resume() {
+    this.paused = false;
+    this._set("connecting");
+    await this.ctx?.resume();
+    await this._connect();
+  }
+
+  stop() {
+    this.stopped = true;
+    clearInterval(this.timer);
+    clearTimeout(this.retry);
+    this.abort?.abort();
+    if (!this.audio) return;
+    this.audio.onpause = this.audio.onplaying = this.audio.onerror = this.audio.onended = null;
+    this.audio.pause();
+    this.audio.removeAttribute("src"); // or the browser keeps the connection, and counts as listening
+    this.audio.load();
+    if (!this.ctx) return;
+    this.ctx.onstatechange = null;
+    this.ctx.close();
+  }
+
+  async _connect() {
+    let info = null;
+    try {
+      const r = await fetch("/api/radio");
+      if (r.ok) info = await r.json();
+      else if (r.status === 403) info = { on: false }; // party closed, or a new code
+    } catch { /* server away: again later */ }
+    if (this.stopped || this.paused) return;
+    if (!info) { this._again(); return; }
+    if (!info.on) { this._set("off"); return; }
+    this.burst = info.burst_s;
+    this.abort?.abort();
+    this.abort = new AbortController();
+    const url = `${info.url}&t=${Date.now()}`;
+    // Chromium's <audio> waits for the end of a live MP3 before it plays: the page feeds it instead.
+    this.fed = !!globalThis.MediaSource?.isTypeSupported("audio/mpeg");
+    if (this.fed) this._feed(url, this.abort.signal);
+    else this.audio.src = url;
+    this.connected = this.moved = performance.now();
+    this.position = 0;
+    this.audio.play().catch((e) => { if (e.name === "NotAllowedError") this._set("off"); }); // others: onerror
+  }
+
+  _feed(url, signal) {
+    const media = new MediaSource(), blob = URL.createObjectURL(media);
+    this.audio.src = blob;
+    media.onsourceopen = async () => {
+      URL.revokeObjectURL(blob);
+      try {
+        const buffer = media.addSourceBuffer("audio/mpeg");
+        const done = () => new Promise((ok) => { buffer.onupdateend = ok; });
+        const r = await fetch(url, { signal });
+        if (!r.ok) throw new Error(`radio ${r.status}`);
+        const reader = r.body.getReader();
+        for (;;) {
+          const { done: over, value } = await reader.read();
+          if (over) break;
+          buffer.appendBuffer(value);
+          await done();
+          const at = this.audio.currentTime, ranges = buffer.buffered;
+          if (ranges.length && ranges.end(ranges.length - 1) - at > LATE_S) this.audio.currentTime = ranges.end(ranges.length - 1) - this.burst;
+          if (at - (ranges.length ? ranges.start(0) : 0) > 2 * KEEP_S) { buffer.remove(0, at - KEEP_S); await done(); }
+        }
+      } catch (e) {
+        if (signal.aborted) return;
+        console.warn(e);
+      }
+      if (!signal.aborted) this._again(); // server restarted, or radio turned off
+    };
+  }
+
+  _again() {
+    if (this.stopped || this.paused) return;
+    this._set("offline");
+    this.abort?.abort();
+    clearTimeout(this.retry);
+    this.retry = setTimeout(() => this._connect(), [1000, 2000, 5000][Math.min(this.tries++, 2)]);
+    this.moved = Infinity; // not before the next connection
+  }
+
+  _watch() {
+    if (this.audio.currentTime !== this.position) { this.position = this.audio.currentTime; this.moved = performance.now(); }
+    else if (performance.now() - this.moved > STUCK_MS) this._again();
+  }
+
+  delayS() { return radioDelay((performance.now() - this.connected) / 1000, this.burst, this.audio.currentTime) + (this.ctx?.outputLatency || 0); }
+}

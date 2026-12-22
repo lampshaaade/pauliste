@@ -56,6 +56,8 @@ services:
     restart: unless-stopped
     env_file: pauliste.env
     environment:
+      # RADIO_URL: https://radio.example.org   # facultatif : adresse à part pour la page radio
+      # RADIO_OPEN: "1"                       # facultatif : l'adresse suffit pour écouter, sans lien d'invitation
       UI_LANG: fr                    # fr ou en : langue des pages / language of the pages
       MOPIDY_URL: http://mopidy:6680
       AUDIO_SOURCE: mopidy:5556

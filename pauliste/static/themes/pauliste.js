@@ -76,6 +76,17 @@
       #sound button.link { background: none; color: #a1a1a6; }
       #sound .err { color: #e5484d; }
       #offline, #sound-open { background: rgba(25,25,27,.9); box-shadow: inset 0 0 0 1px rgba(237,237,237,.1); }`,
+    portrait: `
+      .brand { top: 2.6vh; left: 7vw; font-size: 4.4vw; gap: 2vw; } .token { width: 4vw; height: 4vw; }
+      .stage { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2.6vh; padding: 8vh 7vw 0; }
+      .art, .cover { width: min(80vw, 34vh); height: min(80vw, 34vh); } .art { justify-self: center; }
+      .kicker { font-size: 3.6vw; } .info > .kicker { display: none; }
+      .title { margin-top: 0; font-size: 6.8vw; line-height: 1.15; } .artist { margin-top: .6vh; font-size: 4.6vw; }
+      .who { margin-top: 1vh; font-size: 3.7vw; gap: 2vw; }
+      .progress { margin-top: 1.8vh; } .bar { height: 3px; } .times { margin-top: .6vh; font-size: 3.2vw; }
+      .viz { height: 7vh; margin-top: .6vh; }
+      .next { margin-top: 1vh; padding-top: 1.4vh; } .next ol { margin-top: .4vh; }
+      .next li { font-size: 3.8vw; gap: 2.5vw; } .next li .n, .next li .g { font-size: 3.4vw; } .next li .n { width: 3vw; } .empty { font-size: 3.8vw; }`,
     html: `
       <div class="bg"><i></i><i></i></div><div class="shade"></div>
       <div class="brand"><span class="token"></span>Pauliste</div>

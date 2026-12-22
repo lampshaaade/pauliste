@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Pauliste — en cours</title>
   <link rel="icon" href="/static/icon-192.png">
   <style>
@@ -21,11 +21,42 @@
     #sound input { background: #120e1c; color: #fff; border: 1px solid #4a3f6b; text-align: center; }
     #sound button { background: #7c5cff; color: #fff; font-weight: 700; cursor: pointer; }
     #sound button.link { background: none; font-weight: 400; color: #b9aee0; }
+    #radio { display: grid; gap: 1rem; }
+    #sound button.alt { background: #342a55; }
+    #sound a { color: #b9aee0; font-size: .95rem; }
     #sound .err { color: #ff8fb8; }
     #offline { position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 9; padding: .5rem .9rem; border-radius: .7rem;
       background: rgba(0, 0, 0, .75); font-size: 1.1rem; }
     #sound-open { position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 9; padding: .5rem .9rem; border: 0;
       border-radius: .7rem; background: rgba(0, 0, 0, .75); color: #fff; font-size: 1.4rem; cursor: pointer; }
+    #tuner { position: fixed; right: 2rem; bottom: 1.6rem; z-index: 9; display: flex; align-items: center; gap: 1.2rem;
+      transition: opacity .4s; }
+    #tuner button { font: 600 1.05rem/1 system-ui, sans-serif; min-height: 3.2rem; padding: 0 1.8rem; border: 0; border-radius: 1.6rem;
+      background: #fff; color: #141415; cursor: pointer; }
+    #tuner button.on { background: rgba(25, 25, 27, .85); color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+    #tuner a, #tuner p { margin: 0; font: 400 .95rem/1.3 system-ui, sans-serif; color: rgba(255, 255, 255, .8); text-shadow: 0 1px 4px #000; }
+    #tuner a.pill { white-space: nowrap; display: flex; align-items: center; min-height: 3.2rem; padding: 0 1.4rem; border-radius: 1.6rem; color: #fff;
+      font-weight: 600; text-decoration: none; background: rgba(25, 25, 27, .85); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+    body.quiet #tuner { opacity: 0; }
+    /* No QR code for listeners: they do not add tracks. On a phone nobody can scan its own screen. */
+    body[data-radio] .join, body[data-radio] .card, body[data-radio] .empty { display: none; }
+    @media (max-aspect-ratio: 1/1) {
+      .join, .card { display: none !important; }
+      body[data-radio] #root { height: calc(100% - 5.6rem - env(safe-area-inset-bottom)); }
+      #tuner { left: 0; right: 0; bottom: 0; height: calc(5.6rem + env(safe-area-inset-bottom)); justify-content: center; gap: .8rem;
+        padding: 0 .8rem env(safe-area-inset-bottom); background: rgba(10, 10, 12, .72); }
+      #tuner button { padding: 0 1.4rem; } #tuner a.pill { padding: 0 1.1rem; }
+      body.quiet #tuner { opacity: 1; }
+      .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      [data-f="queue"] li:nth-child(n+4) { display: none; }
+    }
+    @media (min-aspect-ratio: 1/1) { /* where the QR code is on the TV, clear of the queue */
+      body.theme-pauliste #tuner, body.theme-minimal #tuner { top: 1.6rem; bottom: auto; }
+    }
+    @media (min-aspect-ratio: 1/1) and (max-height: 500px) {
+      #tuner { right: 1.2rem; bottom: .8rem; } #tuner button, #tuner a.pill { min-height: 2.6rem; padding: 0 1.1rem; font-size: .9rem; }
+    }
+    @media (max-aspect-ratio: 1/1) and (max-height: 740px) { [data-f="queue"] li:nth-child(n+3) { display: none; } }
     [hidden] { display: none !important; }
   </style>
   <style id="theme-style"></style>
@@ -39,11 +70,21 @@
     <input id="sound-pin" type="password" inputmode="numeric" placeholder="PIN" autocomplete="off" aria-label="PIN">
     <p id="sound-error" class="err" role="alert" hidden></p>
     <button id="sound-go" type="submit"></button>
+    <div id="radio" hidden>
+      <button id="radio-go" class="alt" type="button">📻 Écouter la radio</button>
+      <a id="radio-m3u" href="#">Écouter dans un autre lecteur (.m3u)</a>
+    </div>
     <button id="sound-no" class="link" type="button">Écran seul</button>
   </form>
 </div>
 <div id="offline" hidden>Reconnexion…</div>
 <button id="sound-open" type="button" title="Jouer le son sur cet appareil" aria-label="Jouer le son sur cet appareil" hidden>🔊</button>
+<div id="tuner" hidden>
+  <button id="tuner-go" type="button">Écouter</button>
+  <p id="tuner-text" role="status" hidden></p>
+  <a id="tuner-add" class="pill" target="_blank" rel="noopener">Ajouter un titre</a>
+  <a id="tuner-m3u">M3U</a>
+</div>
 <script src="/i18n.js"></script>
 <script src="/static/screen.js"></script>
 <script src="/static/themes/neon.js"></script>

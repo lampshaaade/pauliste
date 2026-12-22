@@ -9,6 +9,7 @@
  *    An element with data-viz receives the canvas; otherwise it covers the screen.
  *  - draw(ctx, w, h, viz, t): called every frame. viz = {levels, bass, energy, elapsed, duration, playing, dpr}
  *  - item(q, i): markup of one queue entry (default: title — artist, guest).
+ *  - portrait: styles added on a screen taller than wide (phones).
  *  - pixel: draw at 1/pixel resolution, scaled up without smoothing (retro look).
  *  - overlay: draw the canvas above the page instead of behind it.
  */
@@ -27,12 +28,13 @@ function mmss(s) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+const RADIO = "radio" in document.body.dataset; // the radio page: listening only
 const forcedTheme = new URLSearchParams(location.search).get("theme");
 let current = null;   // theme id
 let theme = null;
 let state = null;
 let clockOffset = 0;  // server clock - local clock (s)
-let sound = null;     // LaptopPlayer once this page plays the sound
+let sound = null;     // LaptopPlayer, or RadioPlayer, once this page plays the sound
 const soundDelay = () => (sound && sound.status === "playing" ? sound.delayS() : 0);
 
 // ---- spectrum data shared by all themes ------------------------------
@@ -92,9 +94,10 @@ function applyTheme(id) {
   if (id === current) return;
   current = id;
   theme = THEMES[id];
-  $("theme-style").textContent = theme.css || "";
+  $("theme-style").textContent = (theme.css || "") + (theme.portrait ? `\n@media (max-aspect-ratio: 1/1) {${theme.portrait}}` : "");
   document.body.className = "theme-" + id;
-  $("root").innerHTML = trHtml(theme.html);
+  const html = trHtml(theme.html);
+  $("root").innerHTML = RADIO ? html.replace(/<img src="\/qr\.svg"[^>]*>/, "") : html;
   const slot = document.querySelector("[data-viz]");
   (slot || document.body).appendChild(canvas);
   canvas.style.zIndex = theme.overlay ? "2" : "";
@@ -127,8 +130,14 @@ function render(s) {
   fill("queue", (el) => { el.innerHTML = next.map((q, i) => (theme.item || defaultItem)(q, i)).join(""); });
   fill("empty", (el) => { el.style.display = next.length ? "none" : ""; });
   document.body.classList.toggle("playing", !!t);
+  $("radio").hidden = !s.radio;
   frame.lastTimer = null;
   if (theme.onState) theme.onState(s);
+  if (RADIO) {
+    if (!t) fill("artist", (el) => { el.textContent = ""; }); // some themes invite to scan the code
+    renderTuner();
+    lockScreen(t);
+  }
 }
 
 function startScreen() {
@@ -136,7 +145,7 @@ function startScreen() {
   listenEvents();
   listenSpectrum(true);
   requestAnimationFrame(frame);
-  offerSound();
+  if (RADIO) offerRadio(); else offerSound();
 }
 
 let spectrum = null;
@@ -144,7 +153,11 @@ function listenSpectrum(on) { // the server's bars, when this page does not play
   if (!on && spectrum) { spectrum.close(); spectrum = null; }
   if (!on || spectrum) return;
   spectrum = new EventSource("/api/spectrum");
-  spectrum.onmessage = (e) => { viz.target = JSON.parse(e.data).map((v) => v / 100); };
+  spectrum.onmessage = (e) => {
+    const show = () => { viz.target = JSON.parse(e.data).map((v) => v / 100); };
+    const wait = soundDelay(); // a phone plays the radio late, without bars of its own
+    if (wait > 0.05) setTimeout(show, wait * 1000); else show();
+  };
 }
 let showAt = 0; // states are shown when their sound is heard, in order
 
@@ -171,12 +184,16 @@ const SOUND_TEXT = {
   failed: [tr("Le son n'a pas pu démarrer."), tr("Réessayer")],
 };
 let soundMode = "idle";
+let pinKnown = false; // this browser may play as the laptop
+const onRadio = () => !!sound && sound.radio === true;
 
 function askSound(mode, needPin) {
+  if (RADIO) { renderTuner(mode === "failed" ? tr("Le son n'a pas pu démarrer.") : ""); return; }
   soundMode = mode;
   [$("sound-text").textContent, $("sound-go").textContent] = SOUND_TEXT[mode];
   $("sound-pin").hidden = !needPin;
   $("sound-error").hidden = true;
+  $("radio-go").textContent = tr("📻 Écouter la radio");
   $("sound").hidden = false;
   $("sound-open").hidden = true;
   document.body.classList.remove("quiet");
@@ -184,9 +201,73 @@ function askSound(mode, needPin) {
 
 function onSoundStatus(status) {
   $("offline").hidden = status !== "offline";
-  if (status === "playing") listenSpectrum(false);
+  if ("mediaSession" in navigator && onRadio()) navigator.mediaSession.playbackState = status === "paused" ? "paused" : "playing";
+  if (status === "playing" && sound.analyser) listenSpectrum(false);
+  if (RADIO) { renderTuner(); hideCursor(); }
   if (status === "busy" || status === "replaced") { listenSpectrum(true); askSound(status, false); }
+  if (status === "off") { stopRadio(); askSound("idle", !pinKnown); } // the host turned the radio off
   if (status === "unauthorized") askSound("idle", true); // the cookie is gone or the PIN has changed
+}
+
+function stopRadio() {
+  if (!onRadio()) return;
+  sound.stop();
+  sound = null;
+  $("offline").hidden = true;
+  listenSpectrum(true);
+}
+
+// ---- radio page -------------------------------------------------------
+function renderTuner(problem = "") {
+  const on = !!state && state.radio && !state.closed;
+  $("tuner").hidden = !state;
+  $("tuner-go").hidden = $("tuner-m3u").hidden = !on;
+  $("tuner-add").hidden = !state || state.closed || !$("tuner-add").href; // tracks can wait for the radio
+  const playing = onRadio() && sound.status !== "paused";
+  $("tuner-go").textContent = playing ? tr("Arrêter") : tr("Écouter");
+  $("tuner-go").classList.toggle("on", playing);
+  $("tuner-text").textContent = on ? problem : tr("La radio est éteinte pour l'instant");
+  $("tuner-text").hidden = on && !problem;
+}
+
+function lockScreen(t) { // title, cover and stop button on a phone's lock screen
+  if (!("mediaSession" in navigator) || !onRadio()) return;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: t ? t.title : "Pauliste", artist: t ? t.artist : "",
+    artwork: t && t.image ? [{ src: new URL(t.image, location.href).href }] : [] });
+}
+
+function offerRadio() {
+  document.title = "Pauliste — radio";
+  const play = async () => {
+    if (!onRadio()) await toggleRadio();
+    else if (sound.status === "paused") await sound.resume();
+    if (state) lockScreen(state.now_playing);
+  };
+  // Paused, not stopped: a phone's lock screen keeps its play button.
+  const pause = () => { if (onRadio()) { sound.pause(); listenSpectrum(true); hideCursor(); } };
+  $("tuner-go").addEventListener("click", () => (onRadio() && sound.status !== "paused" ? pause() : play()));
+  fetch("/api/radio").then((r) => r.json()).then((r) => { $("tuner-m3u").href = r.m3u; $("tuner-add").href = r.add; renderTuner(); }).catch(() => {});
+  document.addEventListener("mousemove", hideCursor);
+  if ("mediaSession" in navigator) {
+    for (const name of ["pause", "stop"]) navigator.mediaSession.setActionHandler(name, pause);
+    navigator.mediaSession.setActionHandler("play", play);
+  }
+}
+
+async function toggleRadio() {
+  if (onRadio()) { stopRadio(); askSound("idle", !pinKnown); return; }
+  try {
+    const player = new (await import("/static/radio.mjs")).RadioPlayer({ onStatus: onSoundStatus });
+    if (sound) sound.onStatus = () => {}; // the laptop's player, replaced by another device
+    sound = player;
+    $("sound").hidden = true;
+    await player.start();
+    hideCursor();
+  } catch (e) {
+    console.error(e);
+    stopRadio();
+    askSound("failed", !pinKnown);
+  }
 }
 
 async function startSound() {
@@ -198,7 +279,9 @@ async function startSound() {
     if (!r || !r.ok) return fail(!r ? tr("Le serveur ne répond pas.") : r.status === 429 ? tr("Trop d'essais, attends une minute.") : tr("Mauvais PIN."));
     pin.value = "";
     pin.hidden = true;
+    pinKnown = true;
   }
+  stopRadio();
   try {
     if (!sound) {
       const { LaptopPlayer } = await import("/static/player.mjs");
@@ -218,8 +301,9 @@ function hideCursor() {
   document.body.classList.remove("quiet");
   clearTimeout(hideCursor.t);
   if (!$("sound").hidden) return;
+  if (RADIO) { if (onRadio() && sound.status === "playing") hideCursor.t = setTimeout(() => document.body.classList.add("quiet"), 3000); return; }
   // Screen only: moving the mouse shows a way back to the sound.
-  $("sound-open").hidden = !!sound && !["busy", "replaced", "unauthorized"].includes(sound.status);
+  $("sound-open").hidden = !!sound && !onRadio() && !["busy", "replaced", "unauthorized"].includes(sound.status);
   hideCursor.t = setTimeout(() => { document.body.classList.add("quiet"); $("sound-open").hidden = true; }, 3000);
 }
 
@@ -229,9 +313,17 @@ async function offerSound() {
   if (!status.enabled) return;
   $("sound").querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); startSound(); });
   $("sound-no").addEventListener("click", () => { if (!sound) sessionStorage.setItem("screen-only", "1"); $("sound").hidden = true; hideCursor(); });
-  $("sound-open").addEventListener("click", () => { sessionStorage.removeItem("screen-only"); $("sound").hidden = false; $("sound-open").hidden = true; });
+  $("sound-open").addEventListener("click", () => {
+    sessionStorage.removeItem("screen-only");
+    $("radio-go").textContent = onRadio() ? tr("Arrêter la radio") : tr("📻 Écouter la radio");
+    $("sound").hidden = false;
+    $("sound-open").hidden = true;
+  });
+  $("radio-go").addEventListener("click", toggleRadio);
+  fetch("/api/radio").then((x) => x.json()).then((x) => { $("radio-m3u").href = x.m3u; }).catch(() => {});
   document.addEventListener("mousemove", hideCursor);
-  askSound("idle", !status.authorized);
+  pinKnown = status.authorized;
+  askSound("idle", !pinKnown);
   if (sessionStorage.getItem("screen-only")) { $("sound").hidden = true; hideCursor(); }
 }
 

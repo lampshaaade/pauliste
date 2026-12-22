@@ -127,6 +127,8 @@ dans `pauliste.env`.
 | `TOKENS_INITIAL`, `TOKENS_REFILL_MINUTES`, `TOKENS_CAP` | `pauliste.env` | 3, 20, 5 | Jetons de départ, minutes par jeton, maximum. Aussi sur `/host`. |
 | `UI_LANG` | `compose.yml` | fr | Langue de toutes les pages : `fr` ou `en`. Relancer `docker compose up -d` après un changement. |
 | `TRACK_MAX_MINUTES` | `pauliste.env` | 10 | Au-delà, un titre attend l'accord de l'hôte (0 = pas de limite). Sert au premier démarrage, puis se règle sur `/host`. |
+| `RADIO_URL` | `compose.yml` | vide | Une adresse à part pour la page radio, par exemple `https://radio.example.org`, envoyée par le reverse proxy vers la même app. Seule la radio y répond. Sans elle : `PUBLIC_URL/radio`. |
+| `RADIO_OPEN` | `compose.yml` | 0 | `1` : l'adresse de la radio suffit pour écouter, sans lien d'invitation. Toute personne qui la trouve peut alors faire jouer la musique. |
 | `AUDIO_BUFFER_S` | `pauliste.env` | 1.5 | Réserve de son sur le laptop, en secondes. Plus = moins de coupures, plus de retard. |
 | `FALLBACK_URIS` | `pauliste.env` | vide | Playlists de secours au démarrage. Plus simple : les choisir sur `/host`. |
 | `SUBSONIC_URL`, `SUBSONIC_USER`, `SUBSONIC_PASSWORD` | **les deux** | vide | Serveur Subsonic, Navidrome ou gonic. `mopidy.env` pour la musique, `pauliste.env` pour les pochettes, les liens de partage et les avertissements. |
@@ -149,6 +151,19 @@ a bot » dans les journaux de Mopidy). Pour l'éviter, donnez à Mopidy les cook
 
 Ce fichier donne accès au compte : ne le mettez jamais dans git. Les cookies finissent par expirer, et `/host` vous
 prévient quand il faut refaire l'export.
+
+### Radio
+
+Allumez-la en bas de `/host` pour écouter la soirée sur plusieurs postes à la fois, jusqu'à 20 auditeurs :
+- sur la page radio : l'écran TV avec un bouton « Écouter », pensée aussi pour les téléphones, où le son continue en
+  arrière-plan. Envoyez son lien d'invitation depuis `/host` : vos amis l'ouvrent une fois et écoutent ; ajouter un
+  titre demande le code de la soirée ;
+- sur `/screen`, avec « Écouter la radio » (sans PIN) ;
+- dans VLC, un lecteur réseau ou une appli de radio, avec le lien `.m3u` affiché sur `/host` et `/screen`.
+
+C'est un flux MP3 à 160 kbit/s, quelques secondes derrière le laptop. Le lien contient une clé qui permet seulement
+d'écouter ; changer `PARTY_CODE` l'annule. Radio allumée, la musique joue tant que quelqu'un écoute, même sans le
+laptop ; elle est éteinte par défaut. À garder entre amis : une radio publique demande des droits de diffusion.
 
 ### Exporter les playlists
 

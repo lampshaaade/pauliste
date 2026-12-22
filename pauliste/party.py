@@ -98,6 +98,7 @@ class Party:
         self.max_minutes = MAX_MINUTES_DEFAULT  # 0 = no limit
         self.approvals: list[QueueItem] = []  # too long: paid for, waiting for the host
         self.failed: list[tuple[QueueItem, str | None]] = []  # could not be played, and why: for their guests
+        self.radio = False  # web radio: anyone with its link keeps the music playing
         self.normalize = True  # same loudness from one track to the next (two decks)
         self.save_delay = save_delay  # snapshots grouped: at most one write per save_delay
         self._save_timer: asyncio.TimerHandle | None = None
@@ -282,6 +283,10 @@ class Party:
         self._changed()
         return True
 
+    def set_radio(self, on: bool) -> None:
+        self.radio = on
+        self._changed()
+
     def set_closed(self, closed: bool) -> None:
         self.closed = closed
         self._changed()
@@ -449,6 +454,7 @@ class Party:
             "paused_at": self.paused_at,
             "server_time": self.clock(),
             "history": self.history_version,
+            "radio": self.radio,
             "max_minutes": self.max_minutes,
             "failed": [i.id for i, _ in self.failed],  # same: one could not be played
             "approvals": len(self.approvals),  # tells guests' pages that one was decided
@@ -540,6 +546,7 @@ class Party:
             "max_minutes": self.max_minutes,
             "approvals": [i.to_dict() for i in self.approvals],
             "normalize": self.normalize,
+            "radio": self.radio,
             "failed": [[i.to_dict(), why] for i, why in self.failed],
         }
 
@@ -563,4 +570,5 @@ class Party:
         party.approvals = [QueueItem.from_dict(x) for x in d.get("approvals", [])]
         party.failed = [(QueueItem.from_dict(x), why) for x, why in d.get("failed", [])]
         party.normalize = bool(d.get("normalize", True))
+        party.radio = bool(d.get("radio", False))
         return party

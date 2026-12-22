@@ -33,6 +33,7 @@ from .models import Track
 from .mopidy import MopidyError
 from .party import Party
 from .player import Player
+from .radio import BURST_S, HEADERS, Radio, RadioResponse
 from .ratelimit import RateLimiter
 from .refusals import Refusals
 from .resolve import SEARCH_SOURCES
@@ -43,18 +44,33 @@ log = logging.getLogger(__name__)
 
 STATIC = Path(__file__).parent / "static"
 YEAR = 365 * 24 * 3600
-PUBLIC_PATHS = ("/healthz", "/i18n.js", "/manifest.webmanifest", "/sw.js", "/host")
+PUBLIC_PATHS = ("/healthz", "/i18n.js", "/manifest.webmanifest", "/sw.js", "/host",
+                "/radio.mp3", "/radio.m3u", "/pauliste.m3u")  # the radio checks its own key: players have no cookie
 PUBLIC_PREFIXES = ("/static/", "/api/host/", "/api/player/")
 # Still open to the guests once the party is closed: that is when they take the list home.
 AFTER_PATHS = ("/historique", "/api/history", "/api/like", "/api/playlist", "/api/art")
 AFTER_PREFIXES = ("/api/export/",)
+# What the radio page needs: its cookie opens nothing else.
+RADIO_PATHS = ("/radio", "/api/radio", "/api/events", "/api/spectrum", "/api/art")
+# At the radio's own address, nothing but the radio exists.
+RADIO_HOST_PUBLIC = ("/healthz", "/i18n.js", "/radio.mp3", "/radio.m3u", "/pauliste.m3u")
 PRESENCE_S = 1.0
 SAVE_DELAY_S = 1.0  # party snapshots: one write per second at most
 
 NO_CODE_HTML = """<!doctype html><html lang="fr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Pauliste</title>
 <body style="font-family:system-ui;text-align:center;padding:3em 1em;background:#141415;color:#fff">
-<h1>🎶 Pauliste</h1><p>Scanne le QR code de la soirée pour entrer.</p></body></html>"""
+<h1>🎶 Pauliste</h1><p>Scanne le QR code de la soirée pour entrer, ou tape son code.</p>
+<form action="/" style="display:grid;gap:.8em;max-width:18em;margin:1.5em auto">
+<input name="code" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Code de la soirée" placeholder="Code de la soirée"
+ style="font:inherit;padding:.8em;border-radius:.6em;border:1px solid #444;background:#0f0f10;color:#fff;text-align:center">
+<button style="font:inherit;font-weight:600;padding:.8em;border:0;border-radius:.6em;background:#fff;color:#141415">Entrer</button>
+</form><p role="alert"></p></body></html>"""
+
+NO_RADIO_HTML = """<!doctype html><html lang="fr"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Pauliste</title>
+<body style="font-family:system-ui;text-align:center;padding:3em 1em;background:#141415;color:#fff">
+<h1>📻 Pauliste</h1><p>Ouvre une première fois la radio avec le lien d'invitation de l'hôte.</p></body></html>"""
 
 CLOSED_HTML = """<!doctype html><html lang="fr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Pauliste</title>
@@ -126,9 +142,9 @@ async def receive_stats(sock: WebSocket, hub: AudioHub, listener: Listener) -> N
             hub.report(listener, *stats)
 
 
-async def watch_presence(hub: AudioHub, party: Party) -> None:
+async def watch_presence(listening: Callable[[], bool], party: Party) -> None:
     while True:
-        party.set_player_connected(hub.listening())
+        party.set_player_connected(listening())
         await asyncio.sleep(PRESENCE_S)
 
 
@@ -141,6 +157,7 @@ def create_app(
     analyzer: Analyzer | None = None,
     hub: AudioHub | None = None,
     mixer=None,
+    radio: Radio | None = None,
 ) -> FastAPI:
     analyzer = analyzer or Analyzer()
     i18n.set_lang(settings.ui_lang)
@@ -151,7 +168,14 @@ def create_app(
     party_cookie = sign("party:" + settings.party_code)
     host_cookie = sign("host:" + settings.host_pin)
     player_cookie = sign("player:" + settings.host_pin)  # sound only, never the host controls
+    radio_key = sign("radio:" + settings.party_code)[:32]  # listening only; a new party code cancels old links
+    radio_host = urlsplit(settings.radio_url).hostname if settings.radio_url else None
     login_limit = RateLimiter(5, 60)
+    code_limit = RateLimiter(10, 60)  # wrong party codes
+
+    def may_listen(value: str) -> bool:
+        return settings.radio_open or hmac.compare_digest(value.encode(), radio_key.encode())
+
     add_limit = RateLimiter(10, 60)
     search_limit = RateLimiter(30, 60)
 
@@ -166,7 +190,9 @@ def create_app(
             if settings.spectrum_source and mixer is None:  # with two decks the mix feeds the spectrum
                 tasks.append(asyncio.create_task(pcm_client(*settings.spectrum_source, analyzer)))
             if hub:
-                tasks.append(asyncio.create_task(watch_presence(hub, party)))
+                tasks.append(asyncio.create_task(watch_presence(someone_listening(hub, radio), party)))
+                if radio:
+                    tasks.append(asyncio.create_task(radio.run()))
                 if mixer is not None:
                     sources = [settings.audio_source, settings.audio_source_b]
                     tasks.append(asyncio.create_task(mixer.run(sources if all(sources) else [])))
@@ -198,10 +224,44 @@ def create_app(
             resp.headers.setdefault("Cache-Control", "no-cache")
         return resp
 
+    def no_code(problem: str = "", status: int = 403) -> Response:
+        page = i18n.translate_html(NO_CODE_HTML).replace('<p role="alert">', f'<p role="alert">{problem}')
+        return HTMLResponse(page, status_code=status)
+
     async def guard(request: Request, call_next):
         path = request.url.path
         params = dict(request.query_params)
-        if params.get("code") == settings.party_code:
+        at_radio = radio_host is not None and request.url.hostname == radio_host
+        if at_radio:
+            if path == "/":
+                path = request.scope["path"] = "/radio"
+            if path in RADIO_HOST_PUBLIC or path.startswith("/static/"):
+                return await call_next(request)
+            if path not in RADIO_PATHS:
+                return Response(status_code=404)
+        if path == "/radio" and "key" in params and may_listen(params["key"]):  # the invitation: remembered
+            params.pop("key")
+            target = ("/" if at_radio else "/radio") + ("?" + urlencode(params) if params else "")
+            resp = RedirectResponse(target, status_code=303)
+            set_cookie(resp, "radio", radio_key)
+            return resp
+        if path in RADIO_PATHS and may_listen(request.cookies.get("radio", "")):
+            return await call_next(request)
+        if at_radio:
+            if is_api(path):
+                return JSONResponse({"error": "no_radio"}, status_code=403)
+            return HTMLResponse(i18n.translate_html(NO_RADIO_HTML), status_code=403)
+        if path == "/radio" and request.cookies.get("party") == party_cookie:  # a guest needs no invitation
+            resp = await call_next(request)
+            set_cookie(resp, "radio", radio_key)
+            return resp
+        if path == "/radio":
+            return HTMLResponse(i18n.translate_html(NO_RADIO_HTML), status_code=403)
+        code = params.get("code", "").strip()
+        newcomer = request.cookies.get("party") != party_cookie
+        if code and newcomer and not code_limit.allowed(client_ip(request)):
+            return no_code(tr("Trop d'essais, attends une minute."), 429)
+        if code == settings.party_code:
             params.pop("code")
             target = path + ("?" + urlencode(params) if params else "")
             resp = RedirectResponse(target, status_code=303)
@@ -221,7 +281,10 @@ def create_app(
         if request.cookies.get("party") != party_cookie:
             if is_api(path):
                 return JSONResponse({"error": "no_party"}, status_code=403)
-            return HTMLResponse(i18n.translate_html(NO_CODE_HTML), status_code=403)
+            if code:
+                code_limit.hit(client_ip(request))
+                return no_code(tr("Ce n'est pas le bon code."))
+            return no_code()
         if party.closed and path not in AFTER_PATHS and not path.startswith(AFTER_PREFIXES):
             if is_api(path):
                 return JSONResponse({"error": "closed"}, status_code=403)
@@ -280,6 +343,12 @@ def create_app(
     @app.get("/screen")
     async def screen_page(request: Request):
         return page(request, "screen.html")
+
+    @app.get("/radio")
+    async def radio_page(request: Request):
+        """The TV screen without its party side (no PIN, no QR code), and a button to listen."""
+        html = i18n.translate_html((STATIC / "screen.html").read_text(encoding="utf-8"))
+        return translated(request, html.replace("<body>", "<body data-radio>", 1), "text/html")
 
     @app.get("/sw.js")
     async def service_worker():
@@ -581,6 +650,42 @@ def create_app(
         finally:
             hub.detach(listener)
 
+    # ---- radio --------------------------------------------------------
+    def radio_url(name: str) -> str:
+        return f"/{name}?key={radio_key}"
+
+    radio_base = settings.radio_url or settings.public_url
+    radio_invite = f"{settings.radio_url}/?key={radio_key}" if settings.radio_url else f"{settings.public_url}/radio?key={radio_key}"
+
+    def radio_refused(key: str) -> Response | None:
+        if radio is None or not may_listen(key):
+            return Response(status_code=403)
+        return None
+
+    @app.get("/api/radio")
+    async def radio_info():
+        return {"on": radio is not None and radio.on(), "url": radio_url("radio.mp3"), "m3u": radio_url("pauliste.m3u"),
+                "burst_s": BURST_S, "add": f"{settings.public_url}/"}  # asks for the party code, unless already given
+
+    @app.api_route("/pauliste.m3u", methods=["GET", "HEAD"])
+    @app.api_route("/radio.m3u", methods=["GET", "HEAD"])
+    async def radio_playlist(key: str = ""):
+        body = f"#EXTM3U\n#EXTINF:-1,Pauliste\n{radio_base}{radio_url('radio.mp3')}\n"
+        return radio_refused(key) or Response(body, media_type="audio/x-mpegurl", headers={
+            "Content-Disposition": 'attachment; filename="pauliste.m3u"', "Cache-Control": "no-store"})
+
+    @app.api_route("/radio.mp3", methods=["GET", "HEAD"])
+    async def radio_stream(request: Request, key: str = ""):
+        refused = radio_refused(key)
+        if refused:
+            return refused
+        if request.method == "HEAD":
+            return Response(media_type="audio/mpeg", headers=HEADERS)
+        listener = radio.attach()
+        if listener is None:  # off or full: players may try again later
+            return Response(status_code=503, headers={"Retry-After": "30"})
+        return RadioResponse(radio, listener, titles=request.headers.get("icy-metadata") == "1")
+
     # ---- host API -----------------------------------------------------
     def require_host(request: Request) -> None:
         if not hmac.compare_digest(request.cookies.get("host", ""), host_cookie):
@@ -610,6 +715,8 @@ def create_app(
         except Exception:
             data["volume"] = None
         data["player"] = hub.status() if hub else None
+        data["radio"] = {"on": party.radio, "listeners": radio.count,
+                         "page": radio_invite, "url": radio_base + radio_url("pauliste.m3u")} if radio else None
         data["decks"] = player.decks  # two Mopidy: crossfade available
         data["party_url"] = f"{settings.public_url}/?code={settings.party_code}"
         data["health"] = health.warnings()
@@ -729,6 +836,17 @@ def create_app(
     @app.post("/api/host/closed", dependencies=[host])
     async def host_closed(body: dict = Body(...)):
         party.set_closed(bool(body.get("closed", True)))
+        if radio and party.closed:
+            radio.close_all()
+        return {"ok": True}
+
+    @app.post("/api/host/radio", dependencies=[host])
+    async def host_radio(body: dict = Body(...)):
+        if radio is None:
+            return JSONResponse({"error": "no_radio"}, status_code=400)
+        party.set_radio(bool(body.get("on", True)))
+        if not party.radio:
+            radio.close_all()
         return {"ok": True}
 
     @app.get("/api/host/history", dependencies=[host])
@@ -781,7 +899,23 @@ def create_app(
     return app
 
 
-def build_player(settings: Settings, party: Party, mopidy, resolver, http, hub: AudioHub | None, analyzer):
+def build_radio(party: Party, hub: AudioHub) -> Radio:
+    """Off until the host turns it on, and while the party is closed."""
+    def title() -> str:
+        item = party.now_playing
+        return " - ".join(filter(None, (item.track.artist, item.track.title))) if item else "Pauliste"
+
+    radio = Radio(on=lambda: party.radio and not party.closed, title=title)
+    hub.tap = radio.feed
+    return radio
+
+
+def someone_listening(hub: AudioHub, radio: Radio | None) -> Callable[[], bool]:
+    return lambda: hub.listening() or (radio is not None and radio.listening())
+
+
+def build_player(settings: Settings, party: Party, mopidy, resolver, http, hub: AudioHub | None, analyzer,
+                 radio: Radio | None = None):
     """Two decks and a mixer when a second Mopidy is configured and the laptop plays the sound."""
     refusals = Refusals(settings.status_dir)
     if hub is not None and settings.mopidy_url_b and settings.audio_source_b and settings.audio_source:
@@ -794,11 +928,11 @@ def build_player(settings: Settings, party: Party, mopidy, resolver, http, hub: 
         decks = [mopidy, MopidyClient(settings.mopidy_url_b, http)]
         player = DeckPlayer(party, decks, mixer, resolver, settings.fallback_uris,
                             loudness=Loudness(Path(settings.status_dir) / "loudness"),
-                            listening=hub.listening, on_skip=hub.flush, refusals=refusals)
+                            listening=someone_listening(hub, radio), on_skip=hub.flush, refusals=refusals)
         return player, mixer
     player = Player(
         party, mopidy, resolver, settings.fallback_uris,
-        listening=hub.listening if hub else None, on_skip=hub.flush if hub else None, refusals=refusals,
+        listening=someone_listening(hub, radio) if hub else None, on_skip=hub.flush if hub else None, refusals=refusals,
     )
     return player, None
 
@@ -839,5 +973,6 @@ def main() -> FastAPI:
     party.save_delay = SAVE_DELAY_S
     hub = AudioHub(settings.audio_buffer_s) if settings.audio_source else None
     analyzer = Analyzer()
-    player, mixer = build_player(settings, party, mopidy, resolver, http, hub, analyzer)
-    return create_app(settings, party, player, hub=hub, analyzer=analyzer, mixer=mixer)
+    radio = build_radio(party, hub) if hub else None
+    player, mixer = build_player(settings, party, mopidy, resolver, http, hub, analyzer, radio)
+    return create_app(settings, party, player, hub=hub, analyzer=analyzer, mixer=mixer, radio=radio)

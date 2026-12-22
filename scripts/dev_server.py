@@ -3,6 +3,7 @@
 With audio files in data/demo-audio (any .m4a/.mp3/.opus), tracks really play on this
 PC's speakers and feed the TV spectrum; otherwise playback is silent and sped up 10x.
 With --browser, the sound comes out of the /screen page instead, as in production.
+The radio can then be turned on from /host.
 With --browser --decks, two players take turns and tracks fade into each other.
 
 uv run python scripts/dev_server.py   ->  http://localhost:8000/?code=demo   (host PIN 1234)
@@ -23,7 +24,7 @@ from pathlib import Path
 import httpx
 import uvicorn
 
-from pauliste.app import create_app
+from pauliste.app import build_radio, create_app, someone_listening
 from pauliste.audio import RATE as PCM_RATE
 from pauliste.audio import AudioHub
 from pauliste.config import Settings
@@ -244,6 +245,7 @@ settings = Settings(host_pin="1234", party_code="demo", cookie_secret="dev", pub
 resolver = Resolver(fake, httpx.AsyncClient())
 party = Party(TokenBook(), FairQueue(), resolver, Store("data/demo-state.json"))
 mixer = None
+radio = build_radio(party, hub) if hub else None
 if hub and "--decks" in sys.argv:
     from pauliste.decks import DeckPlayer
     from pauliste.mixer import Mixer
@@ -252,12 +254,13 @@ if hub and "--decks" in sys.argv:
     fake.sink = lambda pcm: mixer.feed(0, pcm)
     deck_b = DemoMopidy(list(fake.library.values()), analyzer=analyzer, sink=lambda pcm: mixer.feed(1, pcm))
     atexit.register(deck_b._kill)
-    player = DeckPlayer(party, [fake, deck_b], mixer, resolver, [], listening=hub.listening, on_skip=hub.flush)
+    player = DeckPlayer(party, [fake, deck_b], mixer, resolver, [], listening=someone_listening(hub, radio),
+                        on_skip=hub.flush)
 else:
-    player = Player(party, fake, resolver, [], listening=hub.listening if hub else None,
+    player = Player(party, fake, resolver, [], listening=someone_listening(hub, radio) if hub else None,
                     on_skip=hub.flush if hub else None)
 party.add_fallback("subidy:playlist:fb", "Secours maison (Subsonic)", len(fallback))
-app = create_app(settings, party, player, analyzer=analyzer, hub=hub, mixer=mixer)
+app = create_app(settings, party, player, analyzer=analyzer, hub=hub, mixer=mixer, radio=radio)
 
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=8000)

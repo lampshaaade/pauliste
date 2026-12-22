@@ -11,7 +11,7 @@
     overlay: true, // the ring is drawn over the turntable
     css: `
       body { background: radial-gradient(ellipse at 30% 50%, #3a2616 0%, #1c120b 55%, #0b0705 100%); color: #f3e6cf; }
-      .room { height: 100%; display: grid; grid-template-columns: 52vw 1fr; align-items: center; padding: 0 5vw 0 4vw; gap: 4vw; }
+      .room { height: 100%; display: grid; grid-template-columns: 52vw minmax(0, 1fr); align-items: center; padding: 0 5vw 0 4vw; gap: 4vw; }
       .deck { position: relative; width: 74vh; height: 74vh; justify-self: center; border-radius: 3vh;
         background: linear-gradient(145deg, #2b2b2b, #151515); box-shadow: 0 3vh 8vh rgba(0,0,0,.7), inset 0 0 0 .3vh #3a3a3a; }
       .platter { position: absolute; left: 6vh; top: 6vh; width: 62vh; height: 62vh; border-radius: 50%;
@@ -31,7 +31,7 @@
       .arm .rod { position: absolute; left: 2.6vh; top: 3vh; width: .8vh; height: 40vh; border-radius: .4vh;
         background: linear-gradient(90deg, #8d8d8d, #e0e0e0, #8d8d8d); transform-origin: 50% 0; }
       .arm .head { position: absolute; left: -1vh; bottom: -3vh; width: 2.8vh; height: 4.2vh; border-radius: .5vh; background: #262626; }
-      .sleeve { display: flex; flex-direction: column; gap: 3.5vh; }
+      .sleeve { display: flex; flex-direction: column; gap: 3.5vh; min-width: 0; }
       .kicker { font: 600 1.9vh/1 Georgia, serif; letter-spacing: .4em; text-transform: uppercase; color: #d9a861; }
       .title { font: italic 700 6.4vh/1.05 Georgia, "Times New Roman", serif; margin-top: 1.2vh; }
       .artist { font: 400 3.4vh Georgia, serif; color: #e9d6b4; margin-top: 1vh; }
@@ -47,6 +47,13 @@
         padding: 1.8vh; box-shadow: 0 1.5vh 4vh rgba(0,0,0,.5); width: fit-content; }
       .card img { width: 16vh; height: 16vh; }
       .card b { font: italic 700 2.8vh Georgia, serif; } .card p { margin: .8vh 0 0; font-size: 1.8vh; max-width: 30vh; }`,
+    portrait: `
+      .room { grid-template-columns: minmax(0, 1fr); align-content: start; padding: 3vh 6vw 0; gap: 3vh; }
+      .deck { zoom: .53; }
+      .sleeve { gap: 2vh; min-width: 0; } .kicker { font-size: 3vw; letter-spacing: .25em; }
+      .title { font-size: 7.4vw; line-height: 1.12; } .artist { font-size: 4.8vw; margin-top: .6vh; } .by { font-size: 3.8vw; margin-top: .6vh; }
+      .face { padding-top: 1.6vh; } .face ol { margin-top: .8vh; } .face li { font-size: 4.2vw; gap: 2vw; }
+      .face li .n { width: 7vw; } .face li .who { font-size: 3.5vw; } .empty { font-size: 4.2vw; }`,
     html: `
       <div class="room">
         <div class="deck">

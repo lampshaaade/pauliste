@@ -141,6 +141,9 @@ function render(s) {
 
   const p = s.player; // null: Mopidy plays on its own sound card
   $("laptop-off").classList.toggle("hidden", !p || p.connected);
+  $("laptop-off").textContent = s.radio && s.radio.listeners
+    ? tr("Laptop déconnecté : la musique continue pour la radio.")
+    : tr("Aucun lecteur connecté : la musique est en pause. Ouvre l'écran sur le laptop et lance le son.");
   $("laptop-on").classList.toggle("hidden", !p || !p.connected);
   if (p && p.connected) {
     const buffer = p.buffer_s.toLocaleString(LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -211,6 +214,16 @@ function render(s) {
   }
   if (document.activeElement !== sel) sel.value = s.theme;
 
+  const radio = s.radio; // null: Mopidy plays on its own sound card
+  $("radio-section").classList.toggle("hidden", !radio);
+  if (radio) {
+    $("radio-state").textContent = radio.on ? trn(radio.listeners, "Allumée · {n} auditeur", "Allumée · {n} auditeurs") : tr("Éteinte");
+    $("radio").textContent = radio.on ? tr("Éteindre") : tr("Allumer");
+    $("radio-link").classList.toggle("hidden", !radio.on);
+    $("radio-url").textContent = radio.url;
+    $("radio-page").textContent = radio.page;
+  }
+
   $("party-url").textContent = s.party_url;
   $("party-url").href = s.party_url;
   const screen = new URL(s.party_url);
@@ -252,14 +265,21 @@ $("login-form").addEventListener("submit", async (e) => {
   if (status === 200) { $("pin").value = ""; refresh(); listen(); loadPlaylists(); }
   else banner(status === 429 ? tr("Trop d'essais, attends une minute.") : tr("Mauvais code."), false);
 });
-$("copy-screen").addEventListener("click", async () => {
+async function copyUrl(el) {
   try {
-    await navigator.clipboard.writeText($("screen-url").textContent);
+    await navigator.clipboard.writeText(el.textContent);
     banner(tr("Adresse copiée"), true);
   } catch (_) {
-    getSelection().selectAllChildren($("screen-url")); // no clipboard access: select it for a manual copy
+    getSelection().selectAllChildren(el); // no clipboard access: select it for a manual copy
     banner(tr("Copie impossible : l'adresse est sélectionnée."), false);
   }
+}
+$("copy-screen").addEventListener("click", () => copyUrl($("screen-url")));
+$("copy-radio-page").addEventListener("click", () => copyUrl($("radio-page")));
+$("copy-radio").addEventListener("click", () => copyUrl($("radio-url")));
+$("radio").addEventListener("click", () => {
+  const on = !state.radio.on;
+  act("/api/host/radio", { on }, on ? tr("Radio allumée") : tr("Radio éteinte"));
 });
 $("skip").addEventListener("click", async () => {
   const { status, data } = await api("/api/host/skip", heard ? { item_id: heard.id } : {});

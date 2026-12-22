@@ -155,6 +155,27 @@
       </div>
     </section>
 
+    <section id="radio-section" class="section hidden">
+      <h2>Radio</h2>
+      <p class="small muted lead">Le son de la soirée sur plusieurs postes : sur la page de l'écran TV, ou dans un lecteur comme VLC. Allumée, la musique joue tant que quelqu'un écoute, même sans le laptop.</p>
+      <div class="switch">
+        <span id="radio-state" role="status"></span>
+        <button id="radio" class="secondary sm" type="button"></button>
+      </div>
+      <div id="radio-link" class="hidden">
+        <p class="small muted sub">Lien de la page radio, pour écouter. Ajouter un titre demande le code de la soirée.</p>
+        <div class="row">
+          <span id="radio-page" class="url"></span>
+          <button id="copy-radio-page" class="secondary icon" type="button" aria-label="Copier le lien de la page radio" title="Copier"><svg class="ico"><use href="#i-copy"/></svg></button>
+        </div>
+        <p class="small muted sub">Lien pour VLC et les autres lecteurs. Qui l'a peut écouter, rien de plus.</p>
+        <div class="row">
+          <span id="radio-url" class="url"></span>
+          <button id="copy-radio" class="secondary icon" type="button" aria-label="Copier le lien de la radio" title="Copier"><svg class="ico"><use href="#i-copy"/></svg></button>
+        </div>
+      </div>
+    </section>
+
     <section class="section">
       <h2>Lien de la soirée</h2>
       <p class="url"><a id="party-url" href="#"></a></p>

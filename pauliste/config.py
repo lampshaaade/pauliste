@@ -39,6 +39,8 @@ class Settings:
     spectrum_source: tuple[str, int] | None = None  # Mopidy's PCM tee, "host:port"
     audio_source: tuple[str, int] | None = None  # sound for the laptop; empty = Mopidy plays on its sound card
     audio_buffer_s: float = 1.5
+    radio_url: str | None = None  # the radio page at its own address; empty = PUBLIC_URL/radio
+    radio_open: bool = False  # True: its address is enough to listen, without the invitation's key
     mopidy_url_b: str | None = None  # second Mopidy: crossfades between tracks
     audio_source_b: tuple[str, int] | None = None
     ui_lang: str = "fr"  # interface language, see i18n.py
@@ -76,6 +78,8 @@ class Settings:
             youtube_cookies=e.get("YOUTUBE_COOKIES") or "/etc/pauliste/youtube/cookies.txt",
             audio_source=_host_port(e.get("AUDIO_SOURCE")),
             audio_buffer_s=float(e.get("AUDIO_BUFFER_S") or 1.5),
+            radio_url=(e.get("RADIO_URL") or "").rstrip("/") or None,
+            radio_open=e.get("RADIO_OPEN", "0") == "1",
             mopidy_url_b=(e.get("MOPIDY_URL_B") or None),
             audio_source_b=_host_port(e.get("AUDIO_SOURCE_B")),
             ui_lang=(e.get("UI_LANG") or "fr").strip().lower(),

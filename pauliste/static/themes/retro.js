@@ -50,6 +50,12 @@
       .join .body { display: flex; gap: 2vh; padding: 1.6vh; align-items: center; color: #00e000; font-size: 2vh; }
       .join img { width: 17vh; height: 17vh; background: #fff; border: .35vh solid; border-color: #0d0d14 #74748c #74748c #0d0d14; }
       .join p { margin: .8vh 0 0; color: #c9c9e0; font-size: 1.7vh; }`,
+    portrait: `
+      .desk { grid-template-columns: minmax(0, 1fr); gap: 2vh; padding: 2vh 4vw; }
+      .bar { font-size: 3vw; height: 3.6vh; } .main .body { grid-template-columns: minmax(0, 1fr); }
+      .lcd { height: 21vh; } .marquee { font-size: 4.6vw; }
+      .meta, .by { font-size: 3.4vw; } .transport span { font-size: 4vw; }
+      .list { min-height: 0; font-size: 3.6vw; } .list li { padding: .7vh 3vw; gap: 2vw; } .list-foot { font-size: 3.2vw; }`,
     html: `
       <div class="desk">
         <div class="col">

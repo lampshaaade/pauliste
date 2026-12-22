@@ -48,6 +48,15 @@
       .join img { width: 22vh; height: 22vh; border-radius: 1vh; background: #fff; }
       .join b { font-size: 3vh; } .join p { font-size: 2.2vh; color: #a49cc4; margin: 1vh 0 0; }
       .empty { color: #a49cc4; font-size: 2.4vh; }`,
+    portrait: `
+      .wrap { display: flex; flex-direction: column; gap: 2.5vh; padding: 4vh 6vw 1vh; }
+      .now { flex: none; }
+      .cover { width: min(74vw, 34vh); height: min(74vw, 34vh); align-self: center; }
+      .label { font-size: 3.2vw; margin: 2.6vh 0 .6vh; }
+      .title { font-size: 7vw; line-height: 1.15; } .artist { font-size: 4.8vw; margin-top: .6vh; } .by { font-size: 3.8vw; margin-top: .6vh; }
+      .side { justify-content: flex-start; }
+      li { font-size: 3.9vw; gap: 2.5vw; padding: 1vh 0; white-space: nowrap; } li::before { width: 4vw; flex: none; }
+      li .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .empty { font-size: 3.9vw; }`,
     html: `
       <div id="bg" data-f="bg"></div>
       <div class="wrap">

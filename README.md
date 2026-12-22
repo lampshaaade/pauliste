@@ -52,6 +52,7 @@ The app speaks English and French: set `UI_LANG: en` in `compose.yml` (French is
 - Plays the sound and shows the cover, the title, who added it, what's next, the QR code and a live spectrum.
 - Six themes.
 - If the laptop drops off, the music pauses and picks up when it comes back.
+- "Listen to the radio" plays the sound on that page too, on as many devices as you like (see [Radio](#radio)).
 
 ### Music sources
 
@@ -125,6 +126,8 @@ To try it on one machine without HTTPS, set `PUBLIC_URL=http://localhost:8000` a
 | `TOKENS_INITIAL`, `TOKENS_REFILL_MINUTES`, `TOKENS_CAP` | `pauliste.env` | 3, 20, 5 | Starting tokens, minutes per token, maximum. Also on `/host`. |
 | `UI_LANG` | `compose.yml` | fr | Language of all the pages: `en` or `fr`. Run `docker compose up -d` after a change. |
 | `TRACK_MAX_MINUTES` | `pauliste.env` | 10 | Longer tracks wait for the host's approval (0 = no limit). Used at first start, then set on `/host`. |
+| `RADIO_URL` | `compose.yml` | empty | An address of its own for the radio page, such as `https://radio.example.org`, sent by the reverse proxy to the same app. Only the radio answers there. Without it: `PUBLIC_URL/radio`. |
+| `RADIO_OPEN` | `compose.yml` | 0 | `1`: the radio's address is enough to listen, without the invitation link. Anyone who finds it can then keep the music playing. |
 | `AUDIO_BUFFER_S` | `pauliste.env` | 1.5 | Sound kept ahead on the laptop, in seconds. More means fewer dropouts and more delay. |
 | `FALLBACK_URIS` | `pauliste.env` | empty | Backup playlists at startup. Easier to choose on `/host`. |
 | `SUBSONIC_URL`, `SUBSONIC_USER`, `SUBSONIC_PASSWORD` | **both** | empty | Subsonic, Navidrome or gonic server. `mopidy.env` for the music, `pauliste.env` for covers, share links and warnings. |
@@ -146,6 +149,19 @@ a bot" in Mopidy's logs). Giving Mopidy the cookies of a YouTube account avoids 
 
 This file gives access to the account: never commit it. Cookies expire after a while, and `/host` tells you when it
 is time to export them again.
+
+### Radio
+
+Turn it on at the bottom of `/host` to hear the party in several places at once, up to 20 listeners:
+- on the radio page: the TV screen with a "Listen" button, made for phones too, where the sound goes on in the background.
+  Send its invitation link from `/host`: friends open it once and listen; adding a track
+  asks for the party code;
+- on `/screen`, with "Listen to the radio" (no PIN needed);
+- in VLC, a network player or a radio app, with the `.m3u` link shown on `/host` and `/screen`.
+
+It is an MP3 stream at 160 kbit/s, a few seconds behind the laptop. The link holds a key that only allows listening;
+changing `PARTY_CODE` cancels it. While the radio is on, the music plays as long as someone listens, even without the
+laptop; it is off by default. Keep it among friends: a public radio needs broadcasting rights.
 
 ### Exporting playlists
 

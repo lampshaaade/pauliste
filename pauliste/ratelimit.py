@@ -24,3 +24,8 @@ class RateLimiter:
             return False
         q.append(now)
         return True
+
+    def allowed(self, key: str) -> bool:
+        """Whether hit() would pass, without recording anything."""
+        q = self._events.get(key)
+        return not q or sum(self.clock() - t < self.window_s for t in q) < self.max_events

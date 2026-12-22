@@ -28,8 +28,8 @@ ROOT = Path(i18n.__file__).parent
 STR = r'"((?:[^"\\]|\\.)*)"'
 SAME = {"Pauliste", "PIN", "Mail", "PLAYLIST", "PAULISTE", "NOW PLAYING", "QR code", "Volume", "Maximum", "mono", "kbps",
         "kHz", "Spotify", "YouTube", "Chrome", "Safari", "Pause",
-        "Minimal", "Synthwave", "Mopidy", "🌙 Pauliste", "🎶 Pauliste", "Playlist {name}", "{n} like", "{n} likes",
-        "likes"}  # may be left out of a translation
+        "Minimal", "Synthwave", "Mopidy", "🌙 Pauliste", "🎶 Pauliste", "📻 Pauliste", "M3U", "Playlist {name}", "{n} like", "{n} likes",
+        "likes", "Radio"}  # may be left out of a translation
 
 
 def markup(text: str) -> set[str]:

@@ -43,6 +43,14 @@
       .join img { width: 17vh; height: 17vh; border-radius: .6vh; background: #fff; }
       .join b { font: italic 800 2.8vh system-ui, sans-serif; color: #fff; text-transform: uppercase; }
       .join p { margin: .8vh 0 0; color: #ffd0f0; font-size: 1.8vh; }`,
+    portrait: `
+      .hud { display: flex; flex-direction: column; justify-content: space-between; padding: 4vh 6vw 2vh; gap: 2vh; }
+      .now { flex-direction: column; gap: 2.4vh; } .now > div:last-child { width: 100%; }
+      .cover { width: min(60vw, 28vh); height: min(60vw, 28vh); }
+      .kicker { font-size: 3.2vw; letter-spacing: .35em; }
+      .title { font-size: 8vw; line-height: 1.08; padding-right: .1em; } .artist { font-size: 4.8vw; margin-top: .8vh; } .by { font-size: 3.8vw; }
+      .side { flex: none; } .panel { padding: 1.8vh 4vw; } ol { margin-top: .8vh; }
+      li { font-size: 3.8vw; } li .who { font-size: 3.4vw; } .empty { font-size: 3.8vw; }`,
     html: `
       <div class="hud">
         <div class="now">

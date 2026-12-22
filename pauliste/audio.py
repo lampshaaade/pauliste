@@ -79,6 +79,7 @@ class AudioHub:
     def __init__(self, buffer_s: float = 1.5, clock: Callable[[], float] = time.monotonic):
         self.buffer_s = buffer_s
         self.clock = clock
+        self.tap: Callable[[bytes], None] | None = None  # the radio gets the same sound
         self._listener: Listener | None = None
         self._rest = b""  # start of a frame cut between two TCP chunks
         self._in_gap = False
@@ -92,6 +93,8 @@ class AudioHub:
         self._in_gap = False
         self._last_feed = self.clock()
         self._push(data[:cut])
+        if self.tap:
+            self.tap(data[:cut])
 
     def pad(self) -> None:
         a = self._listener
