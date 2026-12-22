@@ -25,6 +25,7 @@ from . import i18n
 from .art import ArtFinder, art_url
 from .exports import YouTubeMatcher, ids_key, known_ids, link_of, local_time, playlist_links, to_csv, to_text
 from .gerbeur import Gerbeur, GerbeurError
+from .genres import Genres
 from .gerbeur_publish import CHOICES, GerbeurAccount, Publisher, choose
 from .health import Health
 from .audio import AudioHub, Listener
@@ -526,7 +527,8 @@ def create_app(
     account = YouTubeAccount(settings.youtube_cookies)
     publisher = None
     if settings.gerbeur_mcp_url:
-        publisher = Publisher(GerbeurAccount(settings.gerbeur_mcp_url, party.resolver.http), party.history, matcher)
+        publisher = Publisher(GerbeurAccount(settings.gerbeur_mcp_url, party.resolver.http), party.history, matcher,
+                              Genres(party.resolver.http))
     like_limit = RateLimiter(60, 60)
     playlist_limit = RateLimiter(6, 60)
     saving = asyncio.Lock()  # two taps must not create two playlists

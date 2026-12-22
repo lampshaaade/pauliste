@@ -11,13 +11,16 @@ import asyncio
 import hashlib
 import json
 import logging
+from collections import Counter
 from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 
 import httpx
 
 from .exports import YouTubeMatcher, youtube_id
+from .genres import Genres, same_name
 from .history import History
+from .match import VERSION_WORDS, VIDEO_WORDS, _words
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +30,7 @@ MATCH_ROUNDS = 20
 WAITS = 5  # times the site may ask to slow down, for one request
 REFUSED_IN_A_ROW = 3  # then it is not about the track
 _BANDCAMP = "bandcamp:track:"
+_VERSION = VERSION_WORDS | VIDEO_WORDS | {"remaster", "remastered", "version", "edit", "radio", "session", "mix", "original", "at", "from", "the", "in"}
 
 
 class PublishError(Exception):
@@ -117,12 +121,18 @@ def link_for(row: dict) -> str | None:
     return f"https://www.youtube.com/watch?v={vid}" if vid else None
 
 
+def _names_artist(title: str) -> bool:
+    """« Daft Punk - Get Lucky », but not « F it Up - Live 2019 »."""
+    _, dash, rest = title.partition(" - ")
+    return bool(dash) and any(w not in _VERSION and not w.isdigit() for w in _words(rest))
+
+
 def title_for(row: dict) -> str:
     """Artist - Title, as people write them there."""
     title, artist = row["title"], row["artist"] or ""
     if row["source"] == "youtube":  # often the video's name, and the channel's
         artist = artist.removesuffix(" - Topic")
-        if " - " in title or artist.lower() in title.lower():
+        if _names_artist(title) or artist.lower() in title.lower():
             artist = ""
     return (f"{artist} - {title}" if artist else title)[:200]
 
@@ -130,8 +140,11 @@ def title_for(row: dict) -> str:
 class Publisher:
     """One evening at a time, in the background: a hundred tracks take minutes."""
 
-    def __init__(self, account: GerbeurAccount, history: History, matcher: YouTubeMatcher):
+    def __init__(self, account: GerbeurAccount, history: History, matcher: YouTubeMatcher, genres: Genres):
         self.account = account
+        self.genres = genres
+        self._allowed: set[str] = set()  # the categories the site has
+        self._votes: dict[str, str | None] = {}  # artist -> the members' choice
         self.history = history
         self.matcher = matcher
         self.job: dict | None = None
@@ -187,6 +200,7 @@ class Publisher:
             else:
                 self._missing(job, row)
         job["total"] = len(tracks)
+        await self._categories()
         if not tracks:
             return
         playlist, inside = await self._playlist(evening, what, title, description)
@@ -194,7 +208,7 @@ class Publisher:
         refused = in_a_row = 0
         for link, row in reversed(tracks.items()):  # each one goes on top: the first played ends up first
             try:
-                dump = await self._dump(link, title_for(row), me, inside)
+                dump = await self._dump(link, row, me, inside)
                 if dump not in inside:
                     await self.account.call("set_in_playlist", playlist=playlist, dump=dump, included=True)
                     inside.append(dump)
@@ -254,7 +268,7 @@ class Publisher:
         self.history.set_publication(evening, what, id_, url)
         return id_, []
 
-    async def _dump(self, link: str, title: str, me: str | None, inside: list[str]) -> str:
+    async def _dump(self, link: str, row: dict, me: str | None, inside: list[str]) -> str:
         """The post of this link: the one already there, whoever posted it, or a new one."""
         found = (await self.account.call("find_link", link=link)).get("dumps") or []
         for d in found:
@@ -263,11 +277,42 @@ class Publisher:
         for d in sorted(found, key=lambda d: d.get("poster") == me):
             if d.get("poster") != me or not (await self.account.call("get_dump", dump=d["id"])).get("private"):
                 return d["id"]  # a private one of the host's would not show to the others
-        made = await self.account.call("create_dump", link=link, title=title)
+        category = await self._category(row)
+        made = await self.account.call("create_dump", link=link, title=title_for(row),
+                                       **({"categories": [category]} if category else {}))
         if not made.get("id"):
             log.warning("gerbeur: new post not understood")
             raise PublishError("network")
         return made["id"]
+
+    async def _categories(self) -> None:
+        self.genres.begin()
+        self._votes = {}
+        try:
+            data = await self.account.call("list_categories")
+            self._allowed = {c["slug"] for c in data.get("dump") or []}
+        except Refused:
+            self._allowed = set()  # posted without a category
+
+    async def _category(self, row: dict) -> str | None:
+        """What members chose for the same artist, or what the music databases say."""
+        artist, dash, title = title_for(row).partition(" - ")
+        if not self._allowed or not dash:
+            return None
+        key = artist.casefold()
+        if key not in self._votes:
+            self._votes[key] = await self._members_choice(artist)
+        return self._votes[key] or await self.genres.find(artist, title, self._allowed)
+
+    async def _members_choice(self, artist: str) -> str | None:
+        try:
+            found = (await self.account.call("search", query=artist)).get("dumps") or []
+        except Refused:
+            return None
+        votes = Counter(c for d in found if same_name((d.get("title") or "").partition(" - ")[0], artist)
+                        for c in d.get("categories") or [] if c in self._allowed)
+        top = votes.most_common(1)
+        return top[0][0] if top else None
 
     async def _sort(self, playlist: str, order: list[str]) -> None:
         """Tracks added on a later run belong between the others."""

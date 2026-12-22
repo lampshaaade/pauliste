@@ -7,6 +7,8 @@ import respx
 
 from pauliste.app import create_app
 from pauliste.fairqueue import FairQueue
+from pauliste import genres
+from pauliste.genres import ITUNES, MUSICBRAINZ
 from pauliste.gerbeur_publish import title_for
 from pauliste.models import QueueItem, Track
 from pauliste.party import Party
@@ -34,9 +36,10 @@ class Site:
         self.dumps, self.playlists, self.calls = {}, {}, []
         self.status, self.down_after, self.refuse = [], None, set()
 
-    def post(self, link, title, poster="me", private=False):
+    def post(self, link, title, poster="me", private=False, categories=()):
         id_ = f"d{len(self.dumps)}"
-        self.dumps[id_] = {"id": id_, "link": link, "title": title, "poster": poster, "private": private}
+        self.dumps[id_] = {"id": id_, "link": link, "title": title, "poster": poster, "private": private,
+                           "categories": list(categories)}
         return self.dumps[id_]
 
     def titles(self, playlist):
@@ -66,10 +69,17 @@ class Site:
     def t_get_dump(self, dump):
         return self.dumps[dump]
 
-    def t_create_dump(self, link, title):
+    def t_create_dump(self, link, title, categories=()):
         if link in self.refuse:
             raise LookupError("Link refused")
-        return self.post(link, title)
+        assert set(categories) <= {"house", "folk", "rock"}
+        return self.post(link, title, categories=list(categories))
+
+    def t_list_categories(self):
+        return {"dump": [{"slug": s, "name": s} for s in ("house", "folk", "rock")], "playlist": []}
+
+    def t_search(self, query):
+        return {"dumps": [d for d in self.dumps.values() if query.lower() in d["title"].lower()]}
 
     def t_create_playlist(self, title, description, public):
         id_ = f"p{len(self.playlists)}"
@@ -93,11 +103,15 @@ class Site:
 
 
 @pytest.fixture
-async def env(tmp_path):
+async def env(tmp_path, monkeypatch):
     fake, site = FakeMopidy([A, B, YT_G]), Site()
     fake.search_results["youtube:|any=Denez Gwerz"] = [YT_G]
     with respx.mock(assert_all_called=False) as net:
         net.post(MCP).mock(side_effect=site)
+        net.get(MUSICBRAINZ).mock(side_effect=lambda r: httpx.Response(200, json={"artists": [
+            {"name": "Denez", "tags": [{"name": "breton folk", "count": 3}, {"name": "rock", "count": 1}]}]}))
+        net.get(ITUNES).mock(return_value=httpx.Response(200, json={"results": []}))
+        monkeypatch.setattr(genres, "PAUSE_S", dict.fromkeys(genres.PAUSE_S, 0))
         async with httpx.AsyncClient() as http:
             resolver = Resolver(fake, http)
             party = Party(TokenBook(), FairQueue(), resolver, Store(tmp_path / "s.json"))
@@ -176,7 +190,7 @@ async def test_goes_on_after_a_cut_and_adds_later_tracks_in_order(env):
     client, party, site = env
     play(party, (A, True), (B, True), (G, True))
     party.set_closed(True)
-    site.down_after = 6
+    site.down_after = 9
     d = await publish(client, "all")
     assert d["job"]["error"] == "network" and choice(d, "all")["url"] and not choice(d, "all")["current"]
     site.down_after = None
@@ -253,6 +267,20 @@ async def test_absent_without_the_address(tmp_path):
     ("Tune", "Dj - Topic", "youtube", "Dj - Tune"),
     ("One - Two", "Band", "spotify", "Band - One - Two"),
     ("Alone", "", "subsonic", "Alone"),
+    ("F it Up - Live 2019", "Louis Cole", "youtube", "Louis Cole - F it Up - Live 2019"),
+    ("Song - 2011 Remaster", "Band", "youtube", "Band - Song - 2011 Remaster"),
 ])
 def test_titles(title, artist, source, expected):
     assert title_for({"title": title, "artist": artist, "source": source}) == expected
+
+
+async def test_categories_from_the_members_then_the_databases(env):
+    client, party, site = env
+    site.post("https://x/1", "Daft Punk - Around the World", poster="ann", categories=["house"])
+    site.post("https://x/2", "Daft Punk Tribute - One More Time", poster="ann", categories=["rock"])
+    play(party, (A, True), (B, True), (G, True))
+    party.set_closed(True)
+    d = await publish(client, "all")
+    assert choice(d, "all")["current"]
+    assert {x["title"]: x["categories"] for x in site.dumps.values() if x["poster"] == "me"} == {
+        "Daft Punk - Get Lucky": ["house"], "Band - Song": [], "Denez - Gwerz": ["folk"]}

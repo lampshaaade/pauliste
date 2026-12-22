@@ -254,7 +254,12 @@ function renderTuner(problem = "") {
   $("tuner-go").textContent = playing ? tr("Pause") : onRadio() ? tr("Reprendre") : tr("Écouter");
   $("tuner-stop").hidden = !onRadio();
   $("tuner").classList.toggle("listening", onRadio());
-  $("tuner-volume").hidden = !onRadio() || !volumeWorks;
+  const volume = onRadio() && volumeWorks;
+  $("tuner-volume").hidden = !volume;
+  if ("volume" in document.body.dataset !== volume) { // on a phone, one more row: the picture above gets smaller
+    document.body.toggleAttribute("data-volume", volume);
+    resize();
+  }
   renderLive();
   $("tuner-go").classList.toggle("on", playing);
   $("tuner-text").textContent = on ? problem : tr("La radio est éteinte pour l'instant");

@@ -42,6 +42,7 @@ The app speaks English and French: set `UI_LANG: en` in `compose.yml` (French is
 - Same volume from one track to the next, for YouTube tracks (needs the two players). Each one is measured as a whole
   before it plays, so a soft intro stays soft.
 - History of past parties, with the same exports.
+- Publish a finished party as a playlist on a Gerbeur site (see [Exporting playlists](#exporting-playlists)).
 - An unplayable track is skipped and refunded, and its guest is told. When YouTube refuses a video for good
   (age-restricted, private, blocked in the country), it is skipped at once and the reason is shown.
 - Backup playlists take over when the queue is empty. Their next track is shown on every screen, marked "Auto".
@@ -178,6 +179,12 @@ songs from your own library are looked up on YouTube first.
 To let the host save a party as a real, unlisted playlist, uncomment the `youtube` line of the `pauliste` service in
 `compose.yml`. The app then uses the `cookies.txt` above to **write** to that account, through the same unofficial
 request as the YouTube Music page: once more, use a secondary account.
+
+With `GERBEUR_MCP_URL`, `/host` also publishes a closed party on a Gerbeur site, in the host's name. Three choices, each
+with its own playlist: guests' tracks, the whole party or liked tracks. A track the site does not have is posted there
+first, publicly: it shows in everyone's feed. It is filed under one of the site's categories: the one members chose for
+the same artist, or else from MusicBrainz or iTunes, which are then sent the artist and title. When in doubt, it gets no
+category. Publishing again completes the same playlist, without duplicates.
 
 ### Variations
 

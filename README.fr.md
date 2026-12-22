@@ -41,6 +41,7 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
 - Le même volume d'un titre à l'autre, pour les titres YouTube (il faut les deux lecteurs). Chacun est mesuré en entier
   avant de passer : une intro douce reste douce.
 - L'historique des soirées passées, avec les mêmes exports.
+- Publier une soirée terminée en collection sur un site Gerbeur (voir [Exporter les playlists](#exporter-les-playlists)).
 - Un titre illisible est passé et remboursé, et son invité est prévenu. Si YouTube refuse une vidéo pour de bon (limite
   d'âge, vidéo privée, bloquée dans le pays), elle est passée aussitôt, avec la raison affichée.
 - Des playlists de secours prennent le relais quand la file est vide. Leur prochain titre s'affiche partout, avec la
@@ -180,6 +181,12 @@ marchent sans compte (50 titres par lien) ; les titres de votre bibliothèque so
 Pour que l'hôte puisse enregistrer une soirée dans une vraie playlist, non répertoriée, décommentez la ligne `youtube`
 du service `pauliste` dans `compose.yml`. L'app se sert alors du `cookies.txt` ci-dessus pour **écrire** sur ce compte,
 par la même requête non officielle que la page de YouTube Music : là encore, prenez un compte secondaire.
+
+Avec `GERBEUR_MCP_URL`, `/host` publie aussi une soirée fermée sur un site Gerbeur, au nom de l'hôte. Trois choix, chacun
+avec sa collection : les titres des invités, toute la soirée ou les titres likés. Un titre absent du site y est d'abord
+posté, publiquement : il apparaît dans le fil de tout le monde. Il est rangé dans une catégorie du site : celle que les
+membres ont choisie pour le même artiste, sinon d'après MusicBrainz ou iTunes, qui reçoivent alors l'artiste et le titre.
+Dans le doute, il reste sans catégorie. Relancer complète la même collection, sans doublon.
 
 ### Variantes
 
