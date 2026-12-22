@@ -645,7 +645,7 @@ async def test_host_sees_whether_the_next_track_is_ready(env):
     st = e.player.next_status()
     assert st["title"] == T[1].title
     await e.tick(e.a, 1000)
-    assert e.player.next_status() == {"id": st["id"], "title": T[1].title, "artist": T[1].artist, "ready": True, "fading": False}
+    assert e.player.next_status() == {"id": st["id"], "title": T[1].title, "artist": T[1].artist, "ready": True, "fading": False, "dj": None}
     data = (e.player.next_status())
     assert data["ready"]
 

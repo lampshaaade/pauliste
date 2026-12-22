@@ -51,6 +51,8 @@ function renderNextReady(s) {
   else if (n.fading) { state = "wait"; text = tr("Fondu en cours"); }
   else if (n.ready) { state = "ok"; text = tr("Suivant prêt : {title}, Passer fera un fondu", { title: n.title }); }
   else { state = "wait"; text = tr("Suivant en chargement : {title}, Passer couperait", { title: n.title }); }
+  if (n && !n.fading && n.dj === "ready") text += " · " + tr("transition DJ prête");
+  if (n && !n.fading && n.dj === "preparing") text += " · " + tr("transition DJ en préparation");
   el.dataset.state = state;
   el.textContent = text;
 }
@@ -161,6 +163,8 @@ function render(s) {
     $("fade-val").textContent = s.settings.fade_s;
   }
 
+  $("dj-row").classList.toggle("hidden", !s.dj_available);
+  $("dj").textContent = s.settings.dj ? tr("Désactiver") : tr("Activer");
   $("normalize-row").classList.toggle("hidden", !s.decks);
   $("normalize").textContent = s.settings.normalize ? tr("Désactiver") : tr("Activer");
   if (document.activeElement !== $("max-minutes")) $("max-minutes").value = s.settings.max_minutes;
@@ -333,6 +337,10 @@ $("length").addEventListener("submit", (e) => {
   act("/api/host/max-minutes", { minutes: Number($("max-minutes").value) }, tr("Durée maximale enregistrée"));
   $("max-minutes").blur();
 });
+$("dj").addEventListener("click", () => {
+  const on = !state.settings.dj;
+  act("/api/host/dj", { on }, on ? tr("Mode DJ dès la prochaine transition possible") : tr("Retour au fondu classique"));
+});
 $("normalize").addEventListener("click", () => {
   const on = !state.settings.normalize;
   act("/api/host/normalize", { on }, on ? tr("Volume égalisé dès le titre suivant") : tr("Volume d'origine dès le titre suivant"));
@@ -427,6 +435,7 @@ function renderHistory() {
       { weekday: "long", day: "numeric", month: "long", year: "numeric" }))} (${trn(e.count, "{n} titre", "{n} titres")})</option>`).join("");
     $("evenings").value = h.evening;
   }
+  $("h-stats").href = `/stats#${h.evening}`;
   $("h-csv").href = `/api/host/export/${h.evening}.csv?tz=${TZ}`;
   $("h-txt").href = `/api/host/export/${h.evening}.txt?tz=${TZ}`;
   $("h-playlist").textContent = h.account ? tr("Créer la playlist sur mon compte YouTube") : tr("Préparer la playlist YouTube");

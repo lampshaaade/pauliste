@@ -69,7 +69,7 @@ def test_a_dropped_track_leaves_the_history_but_keeps_its_likes(h):
     h.start(item("1"), 1000, None)
     assert h.like("g1", "1", True, 1010)
     h.finish(1020)
-    h.drop("1")
+    h.drop("1", "skipped")
     assert h.tracks(h.current_evening()) == []
     assert ids(h.liked_by("g1")) == ["1"]
     assert not h.like("g2", "1", True, 1030)  # no longer offered
@@ -115,7 +115,7 @@ def test_a_broken_database_never_stops_the_music(h):
     h._db.close()
     h.start(item("1"), 1000, None)
     h.finish(1100)
-    h.drop("1")
+    h.drop("1", "skipped")
 
 
 def test_a_party_left_in_the_middle_of_a_track_is_not_the_next_one(h):
@@ -131,7 +131,7 @@ def test_guests_keep_the_last_party_until_something_new_was_played(h):
     h.start(item("2"), 90000, None)  # sound check the next day, skipped
     assert ids(h.tracks(h.current_evening())) == ["1"]
     h.finish(90010)
-    h.drop("2")
+    h.drop("2", "skipped")
     assert ids(h.tracks(h.current_evening())) == ["1"]
 
 

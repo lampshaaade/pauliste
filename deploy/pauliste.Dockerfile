@@ -2,6 +2,8 @@
 #   docker build -f deploy/pauliste.Dockerfile -t pauliste .
 FROM python:3.12-slim
 COPY --from=ghcr.io/astral-sh/uv:0.5 /uv /usr/local/bin/uv
+# Rubber Band: changes a track's speed, not its pitch, for the DJ transitions (run as a separate program)
+RUN apt-get update && apt-get install -y --no-install-recommends rubberband-cli && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/app/.venv
 COPY pyproject.toml uv.lock ./

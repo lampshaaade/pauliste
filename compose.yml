@@ -23,6 +23,7 @@ services:
       PAULISTE_DECK: a
     volumes:
       - mopidy_data:/var/lib/mopidy
+      - music_a:/var/lib/mopidy/cache/youtube   # titres téléchargés, lus par l'app pour le mode DJ
       - ./youtube:/etc/pauliste/youtube:ro   # facultatif : cookies.txt d'un compte YouTube
       - status:/var/lib/pauliste-status     # alertes pour /host (cookies YouTube expirés)
     networks:
@@ -43,6 +44,7 @@ services:
       SPOTIFY_ENABLED: "false"       # la recherche Spotify passe par la première platine
     volumes:
       - mopidy_b_data:/var/lib/mopidy
+      - music_b:/var/lib/mopidy/cache/youtube
       - ./youtube:/etc/pauliste/youtube:ro   # facultatif : cookies.txt d'un compte YouTube
       - status:/var/lib/pauliste-status     # alertes pour /host (cookies YouTube expirés)
     networks:
@@ -71,6 +73,8 @@ services:
       # Facultatif : laisse l'hôte créer une vraie playlist (non répertoriée) sur le compte YouTube de cookies.txt
       # - ./youtube:/etc/pauliste/youtube:ro
       - status:/var/lib/pauliste-status:ro
+      - music_a:/music/a:ro
+      - music_b:/music/b:ro
     depends_on:
       - mopidy
       - mopidy-b
@@ -80,6 +84,8 @@ services:
 volumes:
   mopidy_data:
   mopidy_b_data:
+  music_a:
+  music_b:
   status:
   pauliste_data:
 

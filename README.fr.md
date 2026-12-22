@@ -36,11 +36,16 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
 
 - Pause, avance dans le titre, titre suivant, volume et durée du fondu. Un voyant indique quand le titre suivant est
   chargé : passer fait alors un fondu au lieu d'une coupure.
+- Un mode DJ, à activer ou couper à tout moment : les titres au rythme régulier et aux tempos proches sont calés l'un sur
+  l'autre, sur 4 à 16 mesures, et les basses passent de l'un à l'autre. Les autres ont un mélange plus court. Il se
+  prépare pendant le titre en cours ; s'il n'est pas prêt, ou pour un titre Subsonic, c'est le fondu habituel (YouTube et
+  Bandcamp, il faut les deux lecteurs).
 - Retirer un titre (le jeton est rendu), donner ou retirer des jetons, bloquer un invité, fermer la soirée.
 - Les titres de plus de 10 minutes (mixes, albums entiers en une vidéo) attendent l'accord de l'hôte. La limite se règle.
 - Le même volume d'un titre à l'autre, pour les titres YouTube (il faut les deux lecteurs). Chacun est mesuré en entier
   avant de passer : une intro douce reste douce.
 - L'historique des soirées passées, avec les mêmes exports.
+- Une page de statistiques, `/stats` : une soirée par panneau à faire glisser, et le bilan de toutes les soirées.
 - Publier une soirée terminée en collection sur un site Gerbeur (voir [Exporter les playlists](#exporter-les-playlists)).
 - Un titre illisible est passé et remboursé, et son invité est prévenu. Si YouTube refuse une vidéo pour de bon (limite
   d'âge, vidéo privée, bloquée dans le pays), elle est passée aussitôt, avec la raison affichée.

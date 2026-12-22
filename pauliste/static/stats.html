@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#141415">
+  <meta name="robots" content="noindex">
+  <title>Pauliste — statistiques</title>
+  <link rel="icon" href="/static/icon-192.png">
+  <link rel="preload" href="/static/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="stats">
+<!-- Icons: Lucide (ISC licence) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+</svg>
+<main>
+  <header class="top">
+    <a class="back" href="/host"><svg class="ico"><use href="#i-back"/></svg>Hôte</a>
+  </header>
+  <h1 class="page-title">Statistiques</h1>
+  <div id="banner" class="banner hidden" role="status"></div>
+
+  <section id="login" class="card hidden">
+    <h2>Code hôte</h2>
+    <form id="login-form" class="row">
+      <input id="pin" type="password" inputmode="numeric" placeholder="PIN" autocomplete="current-password" required>
+      <button type="submit">Entrer</button>
+    </form>
+  </section>
+  <p id="none" class="muted hidden">Aucun titre joué pour l'instant</p>
+
+  <div id="stats" class="hidden">
+    <nav class="picker" aria-label="Soirée">
+      <button id="newer" class="secondary icon" type="button" aria-label="Vers le global"><svg class="ico"><use href="#i-back"/></svg></button>
+      <select id="which" aria-label="Soirée"></select>
+      <button id="older" class="secondary icon" type="button" aria-label="Soirée plus ancienne"><svg class="ico"><use href="#i-next"/></svg></button>
+    </nav>
+    <div id="deck" class="deck"></div>
+  </div>
+</main>
+<script src="/i18n.js"></script>
+<script type="module" src="/static/stats.mjs"></script>
+</body>
+</html>

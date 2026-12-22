@@ -10,6 +10,7 @@ dependencies = [
     "segno>=1.6",
     "numpy>=2.5.5",
     "lameenc>=1.9",
+    "av>=14",
 ]
 
 [dependency-groups]

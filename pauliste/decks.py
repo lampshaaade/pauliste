@@ -6,6 +6,10 @@ then paused at its start. At `fade` seconds from the end (earlier if the end
 goes quiet), the idle deck resumes and the mixer fades from one deck to the
 other; the old deck is stopped once the fade is over. The queue, the fallback
 playlists and the refunds work as in Player, from which this class inherits.
+
+In DJ mode the change is a passage made ahead (dj.py) when there is one: the mixer steps from the live deck
+into it, the old deck stops, the new track counts as playing from the middle of the mix, and its deck
+starts just in time for the mixer to step onto it at the end of the passage.
 """
 
 from __future__ import annotations
@@ -28,6 +32,10 @@ PREFETCH_EVERY_S = 10
 PREFETCH_QUIET_MS = 60000  # Mopidy is slow while it adds tracks: never this close to a fade
 CUT_MS = 250  # fade 0: switch this close to the end (one tick)
 SKIP_FADE_MAX_S = 3.0  # a skip fades like the setting, but never slower than this
+DJ_LEAD_S = 0.5  # the new deck starts this far ahead of the passage, more if it proves slow
+DJ_START_S = 2.0  # this long before the passage's exact end part
+DJ_LOST_S = 5.0  # this long after the passage's end, the new deck is on its own
+DJ_SETTLE_S = 0.8  # sound needed from the deck before looking for it in the passage
 DOWN_RETRY_S = 30  # an unreachable deck is tried again after this long
 
 
@@ -66,11 +74,22 @@ class DeckPlayer(Player):
         if item is None or self.current is None:
             return None
         return {"id": item.id, "title": item.track.title, "artist": item.track.artist,
-                "ready": self._idle_ready, "fading": self._fading_from is not None}
+                "ready": self._idle_ready, "fading": self._fading_from is not None or self._mix is not None,
+                "dj": self.dj.state if self.dj is not None and self.party.dj and self._mix is None else None}
 
-    def __init__(self, party, decks: list, mixer, resolver, fallback_uris, loudness=None, **kw):
+    @property
+    def dj_available(self) -> bool:
+        return self.dj is not None and self.dj.available
+
+    def __init__(self, party, decks: list, mixer, resolver, fallback_uris, loudness=None, dj=None, **kw):
         super().__init__(party, decks[0], resolver, fallback_uris, **kw)
         self.loudness = loudness  # volume levelling, None = off
+        self.dj = dj  # makes DJ transitions, None = never
+        self._mix = None  # the passage playing
+        self._mix_item: QueueItem | None = None  # its second track, until it counts as playing
+        self._mix_deck_at: float | None = None  # when its deck was started
+        self._mix_lead = DJ_LEAD_S
+        self._mix_volume = 0  # Mopidy's when it began
         self._prefetch_at = 0.0
         self._prefetch_task = None
         self.deck_clients = decks
@@ -105,6 +124,7 @@ class DeckPlayer(Player):
             if not await self._usable(self.idle):
                 self.party.set_mopidy_ok(False)
                 return
+            self._end_mix()
             self._mark_down(self.live)  # the other deck takes over, without fades
             self.live, self._fading_from = self.idle, None
             self._forget_idle()
@@ -133,6 +153,7 @@ class DeckPlayer(Player):
         if self.listening and not self.listening():
             if self.current and self._absent_since is None:
                 self._absent_since = self.clock()
+            self.mixer.hold(True)
             for i in self._sounding():
                 if await self._deck(i).state() == "playing":
                     await self._deck(i).pause()
@@ -153,12 +174,17 @@ class DeckPlayer(Player):
         if self._absent_since is not None:
             for i in self._sounding():
                 await self._deck(i).resume()
+            self.mixer.hold(False)
             now = self.clock()
             self.party.shift_now_playing(now - self._absent_since)
             self._absent_since = None
             self._started_at = self._last_change = now
-            if state == "paused":
+            if state == "paused" and self._mix is None:
                 return
+
+        if self._mix is not None:
+            await self._during_mix()
+            return
 
         if self._fading_from is not None and not self.mixer.fading:
             await self._deck(self._fading_from).stop()
@@ -190,6 +216,8 @@ class DeckPlayer(Player):
         remaining = None if duration is None else duration - max(pos, self._last_pos)
         await self._prepare(remaining)
         self._prefetch_soon(remaining)
+        if not ended and await self._start_mix(pos / 1000):
+            return
         if self._fading_from is None and self._idle_ready and self._time_to_fade(remaining, ended):
             await self._fade(self.party.fade_s)
             return
@@ -202,7 +230,106 @@ class DeckPlayer(Player):
         else:
             await self._failed("interrupted")
 
+    # ---- DJ transitions ---------------------------------------------------
+    async def _start_mix(self, pos_s: float) -> bool:
+        """Has the passage to the next track made, and steps into it when its time comes."""
+        if self.dj is None:
+            return False
+        item = self._idle_item
+        if not self.party.dj or item is None or self._fading_from is not None:
+            self.dj.cancel()
+            return False
+        if not self._idle_ready:
+            return False
+        passage = self.dj.want(self.current.track, item.track, self.mixer.trim(self.live), self._gain(item))
+        if passage is None or not 1.0 <= pos_s - passage.a0 <= passage.head - 1.0:
+            return False
+        volume = await self.get_volume()
+        if not self.mixer.enter(passage.pcm, pos_s - passage.a0):
+            log.info("DJ transition: place not found at %.1f s", pos_s)
+            return False
+        self._mix, self._mix_item, self._mix_deck_at, self._mix_lead = passage, item, None, DJ_LEAD_S
+        self._mix_volume = volume
+        old, self.live = self.live, self.idle
+        await self._deck(old).stop()  # what is left of its track is in the passage
+        return True
+
+    async def _during_mix(self) -> None:
+        passage, x = self._mix, self.mixer.passage_s
+        if x is not None and x > passage.length + DJ_LOST_S:  # the deck never came: the usual checks take over
+            self.mixer.set_live(self.live)
+            x = None
+        if x is None:
+            self._end_mix()
+            return
+        if self.mixer.fading:
+            return
+        if self._mix_item is not None:
+            if x < passage.swap:
+                return
+            item, self._mix_item = self._mix_item, None
+            self._now(item)
+        self.party.align_elapsed(passage.b_at(x))
+        self._last_change = self.clock()
+        deck = self._deck(self.live)
+        if self._mix_deck_at is None:
+            if x < passage.out - DJ_START_S:
+                await self._prepare(None)
+                return
+            self._level_to(self.live, passage.gain_b)
+            self.mixer.reset_level(self.live)
+            at = passage.b_at((self.mixer.passage_s or x) + self._mix_lead)
+            await deck.seek(int(at * 1000))
+            await deck.resume()
+            self._mix_deck_at = self.clock()
+            return
+        if x >= passage.length - 1.0:  # its place was never found: a short fade hides the seam
+            log.info("DJ transition: ended with a fade")
+            self.mixer.leave_fading(self.live, 0.4)
+            return
+        if x < passage.out + 0.6 or self.clock() - self._mix_deck_at < DJ_SETTLE_S:
+            return
+        ahead = self.mixer.leave(self.live)
+        if ahead is not None and ahead >= 0:
+            self._end_mix()
+        elif ahead is not None:
+            self._mix_lead += 0.2 - ahead
+            self._mix_deck_at = None  # late: started again, further
+
+    def _now(self, item: QueueItem) -> None:
+        """This track, prepared on a deck, is now the one playing."""
+        if not self._consume(item):
+            log.warning("prepared track left the queue at the last second: %s", item.track.uri)
+        self._forget_idle()
+        self.current = item
+        self.party.set_now_playing(item)
+        self._start_timers()
+        self._seen_playing = True
+
+    def _end_mix(self) -> None:
+        self._mix = self._mix_item = self._mix_deck_at = None
+
+    async def _skip_in_mix(self, seconds: float) -> bool:
+        """The usual skip fade, from the passage. False when there is nothing ready to fade into."""
+        if self._mix_item is not None:  # the old track still counts as playing: on to the new one, from its start
+            item, deck = self._mix_item, self.live
+        elif self._idle_ready and self._idle_item is not None:
+            item, deck = self._idle_item, self.idle
+            await self._deck(self.live).stop()
+        else:
+            return False
+        self._level(deck, item)
+        self.mixer.reset_level(deck)
+        self.mixer.leave_fading(deck, max(0.05, seconds))
+        await self._deck(deck).resume()
+        self.live = deck
+        self._mix_item = None  # what is left of the mix: the fade
+        self._now(item)
+        return True
+
     def _sounding(self) -> list[int]:
+        if self._mix is not None:
+            return [self.live] if self._mix_deck_at is not None or self.mixer.fading else []
         return [self.live] if self._fading_from is None else [self.live, self._fading_from]
 
     def _time_to_fade(self, remaining: int | None, ended: bool) -> bool:
@@ -314,8 +441,14 @@ class DeckPlayer(Player):
     def _level(self, deck: int, item: QueueItem) -> None:
         """Volume levelling: the gain of this track, set before it is heard. Looked up at the last
         moment, so a track measured while it waited on the idle deck is levelled too."""
+        self._level_to(deck, self._gain(item))
+
+    def _gain(self, item: QueueItem) -> float:
         on = self.loudness is not None and self.party.normalize
-        self.mixer.set_trim(deck, self.loudness.gain(item.track) if on else 1.0)
+        return self.loudness.gain(item.track) if on else 1.0
+
+    def _level_to(self, deck: int, gain: float) -> None:
+        self.mixer.set_trim(deck, gain)
 
     # ---- tracks after the next one: downloaded ahead --------------------
     def _prefetch_soon(self, remaining: int | None) -> None:
@@ -353,14 +486,8 @@ class DeckPlayer(Player):
         await self._deck(new).resume()
         self.mixer.reset_level(new)
         self.mixer.crossfade(new, seconds)
-        if not self._consume(item):
-            log.warning("prepared track left the queue at the last second: %s", item.track.uri)
         self.live, self._fading_from = new, old
-        self._forget_idle()
-        self.current = item
-        self.party.set_now_playing(item)
-        self._start_timers()
-        self._seen_playing = True
+        self._now(item)
 
     # ---- transitions without a fade ------------------------------------
     async def _advance(self) -> None:
@@ -378,6 +505,7 @@ class DeckPlayer(Player):
 
     async def _play(self, item: QueueItem, loaded: int | None = None) -> None:
         """Play item now, with a cut (start, restart, failure, nothing prepared)."""
+        self._end_mix()
         try:
             if item.track.source == "spotify":  # saved by an older version
                 try:
@@ -428,6 +556,8 @@ class DeckPlayer(Player):
         for i in (0, 1):
             await self._deck(i).stop()
         self._fading_from = None
+        self._end_mix()
+        self.mixer.set_live(self.live)
         self._forget_idle()
 
     # ---- host controls ------------------------------------------------
@@ -443,12 +573,16 @@ class DeckPlayer(Player):
             if self.party.paused_at is not None:
                 for i in self._sounding():  # a skip plays the next track: the fade needs the old one running
                     await self._deck(i).resume()
+                self.mixer.hold(False)
                 self.party.set_paused(False)
             self.party.skipping = now.id if now else None
             try:
-                if self._fading_from is None and self._idle_ready and self.current is not None:
+                seconds = min(float(self.party.fade_s), SKIP_FADE_MAX_S)
+                if self._mix is not None and not self.mixer.fading and await self._skip_in_mix(seconds):
+                    pass
+                elif self._mix is None and self._fading_from is None and self._idle_ready and self.current is not None:
                     # the laptop keeps its buffer: the current track fades out from where it is heard
-                    await self._fade(min(float(self.party.fade_s), SKIP_FADE_MAX_S))
+                    await self._fade(seconds)
                 else:
                     if self.on_skip:
                         self.on_skip()  # a cut: the laptop drops what it has not played yet
@@ -465,19 +599,23 @@ class DeckPlayer(Player):
             return True
 
     def _can_seek(self) -> bool:
-        return self._fading_from is None  # two tracks sound during a fade
+        return self._fading_from is None and self._mix is None  # two tracks sound during a fade
 
     async def _seek_live(self, position_ms: int) -> None:
         await self._deck(self.live).seek(position_ms)
 
     async def _pause_decks(self) -> None:
+        self.mixer.hold(True)
         for i in self._sounding():
             await self._deck(i).pause()
 
     async def _resume_decks(self) -> None:
         for i in self._sounding():
             await self._deck(i).resume()
+        self.mixer.hold(False)
 
     async def set_volume(self, level: int) -> None:
+        if self._mix is not None and self._mix_volume:
+            self.mixer.scale((max(0, min(100, level)) / self._mix_volume) ** 3)  # Mopidy's own curve
         for deck in self.deck_clients:
             await deck.set_volume(level)

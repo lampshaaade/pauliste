@@ -34,7 +34,9 @@ CREATE INDEX IF NOT EXISTS likes_play ON likes (play_id);
 CREATE TABLE IF NOT EXISTS publications (
   evening INTEGER NOT NULL, what TEXT NOT NULL, playlist TEXT NOT NULL, url TEXT NOT NULL, key TEXT,
   PRIMARY KEY (evening, what));
+CREATE TABLE IF NOT EXISTS listeners (at REAL NOT NULL, count INTEGER NOT NULL);
 """
+_ADDED = {"added_at": "REAL", "why": "TEXT"}  # columns of plays that older files do not have
 
 _ROW = """SELECT p.*, (SELECT COUNT(*) FROM likes l WHERE l.play_id = p.id) AS likes,
   EXISTS (SELECT 1 FROM likes l WHERE l.play_id = p.id AND l.guest_id = ?) AS liked FROM plays p """
@@ -48,6 +50,10 @@ class History:
         self._db.row_factory = sqlite3.Row
         try:
             self._db.executescript(_SCHEMA)
+            there = {r["name"] for r in self._db.execute("PRAGMA table_info(plays)")}
+            for name, kind in _ADDED.items():
+                if name not in there:
+                    self._db.execute(f"ALTER TABLE plays ADD COLUMN {name} {kind}")
         except sqlite3.Error:
             self._db.close()
             raise
@@ -90,9 +96,9 @@ class History:
                 return  # the same track again after a restart
             self._db.execute(
                 "INSERT INTO plays (id, evening, uri, title, artist, album, image, source, isrc, duration_ms,"
-                " played_at, guest_id, guest_name, playlist) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " played_at, guest_id, guest_name, playlist, added_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (item.id, self._evening_for(at), t.uri, t.title, t.artist, t.album, t.image, t.source, t.isrc,
-                 t.duration_ms, at, item.guest_id, guest_name, item.playlist))
+                 t.duration_ms, at, item.guest_id, guest_name, item.playlist, item.added_at))
         except _ERRORS:
             log.exception("history not saved")
 
@@ -109,8 +115,15 @@ class History:
         """Whatever was playing is over."""
         self._write("UPDATE plays SET ended_at = ? WHERE ended_at IS NULL", at)
 
-    def drop(self, play_id: str) -> None:
-        self._write("UPDATE plays SET dropped = 1 WHERE id = ?", play_id)
+    def drop(self, play_id: str, why: str) -> None:
+        """why: skipped, unplayable or unheard."""
+        self._write("UPDATE plays SET dropped = 1, why = ? WHERE id = ?", why, play_id)
+
+    def listeners(self, count: int, at: float) -> None:
+        """How many listen to the radio: a line each time it changes."""
+        last = self._read("SELECT count FROM listeners ORDER BY rowid DESC LIMIT 1")
+        if count != (last[0]["count"] if last else 0):
+            self._write("INSERT INTO listeners VALUES (?, ?)", at, count)
 
     # ---- likes --------------------------------------------------------------------
     def like(self, guest_id: str, play_id: str, liked: bool, at: float) -> bool:
@@ -162,6 +175,18 @@ class History:
         for r in rows:
             out.setdefault(r["uri"], _row(r))
         return list(out.values())
+
+    # ---- statistics: oldest first ----------------------------------------------------
+    def played(self, evening: int | None = None) -> list[dict]:
+        """Every track of that evening, or of all of them."""
+        return [dict(r) for r in self._read(
+            "SELECT * FROM plays WHERE dropped = 0 AND ended_at IS NOT NULL AND (? IS NULL OR evening = ?)"
+            " ORDER BY played_at", evening, evening)]
+
+    def likes(self, evening: int | None = None) -> list[dict]:
+        return [dict(r) for r in self._read(
+            "SELECT l.guest_id, l.play_id FROM likes l JOIN plays p ON p.id = l.play_id"
+            " WHERE p.dropped = 0 AND (? IS NULL OR p.evening = ?) ORDER BY l.liked_at", evening, evening)]
 
     # ---- YouTube --------------------------------------------------------------------
     def set_youtube_id(self, uri: str, youtube_id: str) -> None:

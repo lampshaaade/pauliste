@@ -10,6 +10,7 @@ import io
 import json
 import logging
 import math
+import re
 import secrets
 from pathlib import Path
 from typing import AsyncIterator, Awaitable, Callable
@@ -41,13 +42,14 @@ from .ratelimit import RateLimiter
 from .refusals import Refusals
 from .resolve import SEARCH_SOURCES
 from .spectrum import Analyzer, pcm_client, spectrum_events
+from .stats import compute
 from .youtube_account import AccountError, YouTubeAccount
 
 log = logging.getLogger(__name__)
 
 STATIC = Path(__file__).parent / "static"
 YEAR = 365 * 24 * 3600
-PUBLIC_PATHS = ("/healthz", "/i18n.js", "/manifest.webmanifest", "/sw.js", "/host",
+PUBLIC_PATHS = ("/healthz", "/i18n.js", "/manifest.webmanifest", "/sw.js", "/host", "/stats",
                 "/radio.mp3", "/radio.m3u", "/pauliste.m3u")  # the radio checks its own key: players have no cookie
 PUBLIC_PREFIXES = ("/static/", "/api/host/", "/api/player/")
 # Still open to the guests once the party is closed: that is when they take the list home.
@@ -58,6 +60,7 @@ RADIO_PATHS = ("/radio", "/api/radio", "/api/events", "/api/spectrum", "/api/art
 # At the radio's own address, nothing but the radio exists.
 RADIO_HOST_PUBLIC = ("/healthz", "/i18n.js", "/radio.mp3", "/radio.m3u", "/pauliste.m3u")
 PRESENCE_S = 1.0
+LISTENERS_S = 30.0
 SAVE_DELAY_S = 1.0  # party snapshots: one write per second at most
 
 NO_CODE_HTML = """<!doctype html><html lang="fr"><meta charset="utf-8">
@@ -151,6 +154,12 @@ async def watch_presence(listening: Callable[[], bool], party: Party) -> None:
         await asyncio.sleep(PRESENCE_S)
 
 
+async def watch_listeners(radio: Radio, party: Party) -> None:
+    while True:
+        party.history.listeners(radio.count, party.clock())
+        await asyncio.sleep(LISTENERS_S)
+
+
 def create_app(
     settings: Settings,
     party: Party,
@@ -196,6 +205,7 @@ def create_app(
                 tasks.append(asyncio.create_task(watch_presence(someone_listening(hub, radio), party)))
                 if radio:
                     tasks.append(asyncio.create_task(radio.run()))
+                    tasks.append(asyncio.create_task(watch_listeners(radio, party)))
                 if mixer is not None:
                     sources = [settings.audio_source, settings.audio_source_b]
                     tasks.append(asyncio.create_task(mixer.run(sources if all(sources) else [])))
@@ -340,6 +350,10 @@ def create_app(
     @app.get("/host")
     async def host_page(request: Request):
         return page(request, "host.html")
+
+    @app.get("/stats")
+    async def stats_page(request: Request):
+        return page(request, "stats.html")  # asks for the PIN itself
 
     @app.get("/historique")
     async def history_page(request: Request):
@@ -728,6 +742,7 @@ def create_app(
         data["radio"] = {"on": party.radio, "listeners": radio.count,
                          "page": radio_invite, "url": radio_base + radio_url("pauliste.m3u")} if radio else None
         data["decks"] = player.decks  # two Mopidy: crossfade available
+        data["dj_available"] = player.dj_available
         data["party_url"] = f"{settings.public_url}/?code={settings.party_code}"
         data["health"] = health.warnings()
         data["next_ready"] = player.next_status()
@@ -796,6 +811,11 @@ def create_app(
     @app.post("/api/host/normalize", dependencies=[host])
     async def host_normalize(body: dict = Body(...)):
         party.set_normalize(bool(body.get("on", True)))
+        return {"ok": True}
+
+    @app.post("/api/host/dj", dependencies=[host])
+    async def host_dj(body: dict = Body(...)):
+        party.set_dj(bool(body.get("on", True)))
         return {"ok": True}
 
     @app.post("/api/host/fade", dependencies=[host])
@@ -910,6 +930,21 @@ def create_app(
             return JSONResponse({"error": "busy"}, status_code=409)
         return publish_view(evening, rows)
 
+    @app.get("/api/host/stats", dependencies=[host])
+    async def host_stats_evenings():
+        return {"evenings": [{k: e[k] for k in ("id", "started_at", "count")} for e in party.history.evenings()]}
+
+    @app.get("/api/host/stats/{which}", dependencies=[host])
+    async def host_stats(which: str):
+        """An evening's figures, or those of all of them."""
+        everything = which == "all"
+        if not everything and not re.fullmatch(r"[0-9]{1,15}", which):
+            return JSONResponse({"error": "bad_evening"}, status_code=404)
+        evening = None if everything else int(which)
+        names = {g.id: g.name for g in party.guests.values()}
+        found = compute(party.history.played(evening), party.history.likes(evening), names, everything)
+        return found or JSONResponse({"error": "bad_evening"}, status_code=404)
+
     @app.get("/api/host/export/{evening}.{fmt}", dependencies=[host])
     async def host_export(evening: int, fmt: str, tz: int = 0):
         rows = party.history.tracks(evening)[::-1]
@@ -973,6 +1008,7 @@ def build_player(settings: Settings, party: Party, mopidy, resolver, http, hub: 
     refusals = Refusals(settings.status_dir)
     if hub is not None and settings.mopidy_url_b and settings.audio_source_b and settings.audio_source:
         from .decks import DeckPlayer
+        from .dj import PassageMaker
         from .loudness import Loudness
         from .mixer import Mixer
         from .mopidy import MopidyClient
@@ -981,6 +1017,7 @@ def build_player(settings: Settings, party: Party, mopidy, resolver, http, hub: 
         decks = [mopidy, MopidyClient(settings.mopidy_url_b, http)]
         player = DeckPlayer(party, decks, mixer, resolver, settings.fallback_uris,
                             loudness=Loudness(Path(settings.status_dir) / "loudness"),
+                            dj=PassageMaker([Path(d) for d in settings.music_caches], Path(settings.data_dir) / "dj"),
                             listening=someone_listening(hub, radio), on_skip=hub.flush, refusals=refusals)
         return player, mixer
     player = Player(

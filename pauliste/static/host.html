@@ -60,6 +60,10 @@
         <div class="label"><span>Fondu enchaîné</span><b><span id="fade-val"></span> s</b></div>
         <input id="fade" type="range" min="0" max="12" step="1" aria-label="Fondu enchaîné, en secondes">
       </div>
+      <div id="dj-row" class="switch hidden">
+        <span>Mode DJ <span class="small muted">sinon, fondu classique</span></span>
+        <button id="dj" class="secondary sm" type="button"></button>
+      </div>
       <div id="normalize-row" class="switch hidden">
         <span>Même volume pour tous les titres <span class="small muted">dès le titre suivant</span></span>
         <button id="normalize" class="secondary sm" type="button"></button>
@@ -126,6 +130,7 @@
       <p id="history-empty" class="small muted">Aucun titre joué pour l'instant</p>
       <div id="history" class="hidden">
         <select id="evenings" aria-label="Soirée"></select>
+        <a id="h-stats" class="plain" href="/stats"><button class="secondary big sub" type="button">Statistiques</button></a>
         <div class="actions">
           <a id="h-csv" download><button class="secondary" type="button">Tableur</button></a>
           <a id="h-txt" download><button class="secondary" type="button">Texte</button></a>

@@ -174,7 +174,7 @@ async def test_host_skip_remove_grant_ban(env):
     await client.post("/api/host/volume", json={"level": 70})
     assert fake.volume == 70
     r = await client.post("/api/host/settings", json={"initial": 2, "refill_minutes": 5, "cap": 4})
-    assert r.status_code == 200 and party.host_state()["settings"] == {"initial": 2, "refill_minutes": 5, "cap": 4, "fade_s": 6.0, "max_minutes": 10, "normalize": True}
+    assert r.status_code == 200 and party.host_state()["settings"] == {"initial": 2, "refill_minutes": 5, "cap": 4, "fade_s": 6.0, "max_minutes": 10, "normalize": True, "dj": False}
     r = await client.post("/api/host/settings", json={"initial": 2, "refill_minutes": 0, "cap": 4})
     assert r.status_code == 400
     assert (await client.post("/api/host/fade", json={"seconds": 9})).json() == {"ok": True}
@@ -579,6 +579,20 @@ async def test_host_sets_length_limit_and_normalization(env):
         assert (await client.post("/api/host/max-minutes", json={"minutes": bad})).status_code == 400
     assert (await client.post("/api/host/normalize", json={"on": False})).json() == {"ok": True}
     assert party.normalize is False
+
+
+
+async def test_host_switches_dj_mode(env):
+    client, party, *_ = env
+    await enter(client)
+    assert (await client.post("/api/host/dj", json={"on": True})).status_code in (401, 403) and party.dj is False
+    await host(client)
+    state = (await client.get("/api/host/state")).json()
+    assert state["dj_available"] is False and state["settings"]["dj"] is False
+    assert (await client.post("/api/host/dj", json={"on": True})).json() == {"ok": True}
+    assert party.dj is True
+    await client.post("/api/host/dj", json={"on": False})
+    assert party.dj is False
 
 
 async def test_sharing_a_long_track_says_it_waits_for_the_host(env):

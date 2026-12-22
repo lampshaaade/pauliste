@@ -99,6 +99,7 @@ class Party:
         self.approvals: list[QueueItem] = []  # too long: paid for, waiting for the host
         self.failed: list[tuple[QueueItem, str | None]] = []  # could not be played, and why: for their guests
         self.radio = False  # web radio: anyone with its link keeps the music playing
+        self.dj = False  # DJ transitions when they can be made (two decks)
         self.normalize = True  # same loudness from one track to the next (two decks)
         self.save_delay = save_delay  # snapshots grouped: at most one write per save_delay
         self._save_timer: asyncio.TimerHandle | None = None
@@ -245,6 +246,10 @@ class Party:
         self.max_minutes = max(0.0, float(minutes))
         self._changed()
 
+    def set_dj(self, on: bool) -> None:
+        self.dj = bool(on)
+        self._changed()
+
     def set_normalize(self, on: bool) -> None:
         self.normalize = bool(on)
         self._changed()
@@ -328,7 +333,7 @@ class Party:
         if self.now_playing is not None and (item is None or item.id != self.now_playing.id):
             self.history.finish(self.clock())
             if self.now_playing.id == self.skipping:
-                self.history.drop(self.skipping)
+                self.history.drop(self.skipping, "skipped")
             self.history_version += 1
         if item is not None:
             guest = self.guests.get(item.guest_id) if item.guest_id else None
@@ -339,12 +344,12 @@ class Party:
     def end_play(self, heard: bool) -> None:
         """The party closes: the track counts only if it was heard."""
         if self.now_playing is not None and not heard:
-            self.history.drop(self.now_playing.id)
+            self.history.drop(self.now_playing.id, "unheard")
         self.set_now_playing(None)
 
     def drop_play(self, item_id: str) -> None:
-        """Skipped or unplayable: it leaves the history."""
-        self.history.drop(item_id)
+        """Unplayable: it leaves the history."""
+        self.history.drop(item_id, "unplayable")
         self.history_version += 1
         self._changed()
 
@@ -485,6 +490,7 @@ class Party:
             "fade_s": self.fade_s,
             "max_minutes": self.max_minutes,
             "normalize": self.normalize,
+            "dj": self.dj,
         }
         return state
 
@@ -546,6 +552,7 @@ class Party:
             "max_minutes": self.max_minutes,
             "approvals": [i.to_dict() for i in self.approvals],
             "normalize": self.normalize,
+            "dj": self.dj,
             "radio": self.radio,
             "failed": [[i.to_dict(), why] for i, why in self.failed],
         }
@@ -570,5 +577,6 @@ class Party:
         party.approvals = [QueueItem.from_dict(x) for x in d.get("approvals", [])]
         party.failed = [(QueueItem.from_dict(x), why) for x, why in d.get("failed", [])]
         party.normalize = bool(d.get("normalize", True))
+        party.dj = bool(d.get("dj", False))
         party.radio = bool(d.get("radio", False))
         return party
