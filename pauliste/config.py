@@ -17,9 +17,6 @@ def _host_port(value: str | None) -> tuple[str, int] | None:
     return host, int(port)
 
 
-MUSIC_CACHES = ("/music/a", "/music/b")
-
-
 @dataclass
 class Settings:
     host_pin: str
@@ -48,8 +45,6 @@ class Settings:
     radio_open: bool = False  # True: its address is enough to listen, without the invitation's key
     mopidy_url_b: str | None = None  # second Mopidy: crossfades between tracks
     audio_source_b: tuple[str, int] | None = None
-    # the decks' download folders, read only: DJ transitions are made from the files
-    music_caches: list[str] = field(default_factory=lambda: list(MUSIC_CACHES))
     ui_lang: str = "fr"  # interface language, see i18n.py
     track_max_minutes: float = 10  # longer tracks wait for the host's approval (0 = no limit)
 
@@ -91,7 +86,6 @@ class Settings:
             radio_open=e.get("RADIO_OPEN", "0") == "1",
             mopidy_url_b=(e.get("MOPIDY_URL_B") or None),
             audio_source_b=_host_port(e.get("AUDIO_SOURCE_B")),
-            music_caches=_list(e.get("MUSIC_CACHES")) or list(MUSIC_CACHES),
             ui_lang=(e.get("UI_LANG") or "fr").strip().lower(),
             track_max_minutes=float(e.get("TRACK_MAX_MINUTES") or 10),
         )

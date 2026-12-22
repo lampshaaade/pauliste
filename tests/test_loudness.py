@@ -121,6 +121,39 @@ def test_scan_leaves_a_file_still_moving_into_place(tmp_path):
     assert scan_mod.scan(cache, out, lambda p: {"lufs": -9.0}, now=now + 5) == 1
 
 
+SONG = "subidy:song:tr-12"
+
+
+def test_subsonic_tracks_are_measured_from_the_stream(tmp_path, monkeypatch):
+    for k, v in {"SUBSONIC_URL": "https://music.example/", "SUBSONIC_USER": "me", "SUBSONIC_PASSWORD": "hush"}.items():
+        monkeypatch.setenv(k, v)
+    asked = []
+
+    def measure(url):
+        asked.append(url)
+        return {"lufs": -20.0, "peak_db": -8.0}
+
+    tracks = [("youtube:video:aaaaaaaaaaa", 1000), (SONG, 200000), ("subidy:song:mix", 3_600_000)]
+    assert scan_mod.scan_library(tmp_path / "out", tracks, {}, measure) == 1
+    assert scan_mod.scan_library(tmp_path / "out", tracks, {}, measure) == 0  # known from now on
+    assert len(asked) == 1 and asked[0].startswith("https://music.example/rest/stream?") and "id=tr-12" in asked[0]
+    assert "hush" not in asked[0]
+    # the app finds it under the same name
+    assert Loudness(tmp_path / "out").gain(Track(SONG, "T", "A", "subsonic")) == pytest.approx(10 ** (6 / 20))
+
+
+def test_subsonic_server_away_is_tried_again_later(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUBSONIC_URL", "https://music.example")
+    asked, failed = [], {}
+
+    def measure(url):
+        asked.append(url)
+
+    for now in (1000, 1015, 1000 + scan_mod.RETRY_S):
+        assert scan_mod.scan_library(tmp_path, [(SONG, None)], failed, measure, now=now) == 0
+    assert len(asked) == 2 and not list(tmp_path.iterdir())
+
+
 @pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="ffmpeg absent")
 def test_soft_intro_does_not_change_the_measure(tmp_path):
     """The reason for EBU R128: 40 s near silence, then the song, measures like the song alone."""

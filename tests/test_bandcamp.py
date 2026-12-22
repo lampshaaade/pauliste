@@ -62,4 +62,4 @@ def test_only_https_pages():
 def test_app_and_module_name_the_file_alike(tmp_path):
     assert loudness.file_key(URI) == page.file_key(URI)
     assert loudness.file_key("youtube:video:abcdefghijk") == "abcdefghijk"
-    assert loudness.file_key("subidy:song:1") is None
+    assert loudness.file_key("subidy:album:1") is None

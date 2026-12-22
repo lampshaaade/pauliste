@@ -220,9 +220,9 @@ async def test_host_state_lists_guests(env):
     g = party.join("dev1", "Alice")
     h = party.host_state()
     assert h["guests"] == [{"id": g.id, "name": "Alice", "banned": False, "balance": 3, "seconds_to_next": 1200}]
-    assert h["settings"] == {"initial": 3, "refill_minutes": 20, "cap": 5, "fade_s": 6.0, "max_minutes": 10, "normalize": True, "dj": False}
+    assert h["settings"] == {"initial": 3, "refill_minutes": 20, "cap": 5, "fade_s": 6.0, "max_minutes": 10, "normalize": True}
     party.configure(4, 10, 6)
-    assert party.host_state()["settings"] == {"initial": 4, "refill_minutes": 10, "cap": 6, "fade_s": 6.0, "max_minutes": 10, "normalize": True, "dj": False}
+    assert party.host_state()["settings"] == {"initial": 4, "refill_minutes": 10, "cap": 6, "fade_s": 6.0, "max_minutes": 10, "normalize": True}
 
 
 async def test_grant(env):

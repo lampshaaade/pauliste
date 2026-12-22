@@ -37,13 +37,9 @@ The app speaks English and French: set `UI_LANG: en` in `compose.yml` (French is
 
 - Pause, seek, skip, volume and crossfade length. A light tells when the next track is loaded, so a skip fades
   instead of cutting.
-- DJ mode, on or off at any time: tracks with a steady beat and close tempos are mixed on the beat, over 4 to 16 bars,
-  with the bass handed from one to the other. The others get a shorter mix. The mix is made while the current track
-  plays; when it is not ready, or for a Subsonic track, the usual crossfade is used (YouTube and Bandcamp, needs the two
-  players).
 - Remove a track (the token is refunded), give or take tokens, block a guest, close the party.
 - Tracks over 10 minutes (mixes, whole albums in one video) wait for the host's approval. The limit can be changed.
-- Same volume from one track to the next, for YouTube tracks (needs the two players). Each one is measured as a whole
+- Same volume from one track to the next (needs the two players). Each one is measured as a whole
   before it plays, so a soft intro stays soft.
 - History of past parties, with the same exports.
 - A statistics page, `/stats`: one party per panel, swipe to change, and the figures of all parties.

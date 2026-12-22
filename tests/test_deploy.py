@@ -347,14 +347,3 @@ def test_image_has_the_bandcamp_module(tmp_path):
     assert "COPY bandcamp /tmp/bandcamp" in dockerfile and "pauliste_bandcamp.backend" in dockerfile
     _, text, _ = run(tmp_path)
     assert "[bandcamp]\nenabled = true" in text
-
-
-def test_app_reads_both_decks_downloads_and_nothing_else_of_theirs():
-    from pauliste.config import MUSIC_CACHES
-
-    text = (ROOT / "compose.yml").read_text(encoding="utf-8")
-    for deck, folder in zip(("a", "b"), MUSIC_CACHES):  # DJ mode
-        assert f"- music_{deck}:/var/lib/mopidy/cache/youtube" in text and f"- music_{deck}:{folder}:ro" in text
-    app = text[text.index("  pauliste:\n"):]
-    assert "mopidy_data:/" not in app  # Mopidy's configuration, with its passwords, stays out of the app
-    assert "cache/youtube" in (MOPIDY / "Dockerfile").read_text(encoding="utf-8")  # the volume starts with the right owner

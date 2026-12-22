@@ -6,21 +6,33 @@ Each finished download (<video id>.<ext>) is measured once with ffmpeg's EBU R12
 integrated loudness ignores quiet passages (gating), so a soft intro does not make a track look
 quiet. The result goes to <results folder>/<video id>.json, {"lufs": -9.1, "peak_db": 0.4}, which
 Pauliste reads before playing the track. Both decks may measure the same track: same result.
+
+Subsonic (gonic) tracks are streamed, never kept: the ones loaded on this deck, so the next one while
+the current one plays, are read once by ffmpeg straight from the server. Nothing is written to disk.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
+from urllib.parse import urlencode
 
 AUDIO = (".webm", ".m4a", ".mp3", ".ogg", ".opus")
 SCAN_S = 5
 TIMEOUT_S = 300
+LIBRARY_S = 15  # the deck is asked for its Subsonic tracks this often
+LIBRARY_MAX_MS = 20 * 60_000  # longer ones play as they are
+RETRY_S = 600
+MOPIDY = "http://127.0.0.1:6680/mopidy/rpc"
+SONG = "subidy:song:"
 SETTLE_S = 2  # a file this fresh may still be moving into place
 
 _SUMMARY_I = re.compile(r"Integrated loudness:\s*\n\s*I:\s*(-?[\d.]+|-inf)\s*LUFS")
@@ -38,7 +50,7 @@ def parse(stderr: str) -> dict | None:
     return out
 
 
-def measure(path: Path) -> dict | None:
+def measure(path: Path | str) -> dict | None:
     cmd = ["nice", "-n", "15", "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-threads", "1",
            "-i", str(path), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"]
     try:
@@ -81,11 +93,57 @@ def scan(cache: Path, results: Path, measure=measure, now: float | None = None) 
     return n
 
 
+def loaded() -> list[tuple[str, int | None]]:
+    """Address and length of the tracks loaded on this deck."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "core.tracklist.get_tracks"}).encode()
+    request = urllib.request.Request(MOPIDY, body, {"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=10) as r:
+        return [(t["uri"], t.get("length")) for t in json.load(r).get("result") or []]
+
+
+def file_key(uri: str) -> str:
+    """Name of a Subsonic track's result. Same rule in pauliste/loudness.py."""
+    return "sb" + hashlib.sha1(uri.encode()).hexdigest()[:16]
+
+
+def stream_url(uri: str, env=os.environ) -> str:
+    salt = secrets.token_hex(6)
+    token = hashlib.md5((env.get("SUBSONIC_PASSWORD", "") + salt).encode()).hexdigest()
+    query = {"u": env.get("SUBSONIC_USER", ""), "t": token, "s": salt, "v": "1.15.0", "c": "pauliste", "id": uri.removeprefix(SONG)}
+    return env["SUBSONIC_URL"].rstrip("/") + "/rest/stream?" + urlencode(query)
+
+
+def scan_library(results: Path, tracks, failed: dict[str, float], measure=measure, now: float | None = None) -> int:
+    """Measure the Subsonic tracks not measured yet. A failure (server away) is tried again later."""
+    now, n = time.time() if now is None else now, 0
+    for uri, length in tracks:
+        if not uri.startswith(SONG) or (length or 0) > LIBRARY_MAX_MS or now - failed.get(uri, float("-inf")) < RETRY_S:
+            continue
+        key = file_key(uri)
+        if (results / f"{key}.json").exists():
+            continue
+        data = measure(stream_url(uri))
+        if data is None:
+            failed[uri] = now
+            continue
+        results.mkdir(parents=True, exist_ok=True)
+        write(results, key, data)
+        n += 1
+    return n
+
+
 if __name__ == "__main__":
     cache_dir, results_dir = Path(sys.argv[1]), Path(sys.argv[2])
+    library_at, library_failed = 0.0, {}
     while True:
         try:
             scan(cache_dir, results_dir)
+            if os.environ.get("SUBSONIC_URL") and time.monotonic() >= library_at:
+                library_at = time.monotonic() + LIBRARY_S
+                try:
+                    scan_library(results_dir, loaded(), library_failed)
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass  # Mopidy starting or busy: asked again
         except OSError as e:
             print(f"volume : analyse impossible ({e})", file=sys.stderr, flush=True)
         if "--once" in sys.argv:

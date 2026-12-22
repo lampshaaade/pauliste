@@ -196,9 +196,6 @@ class FakeMixer:
         self.live = 0
         self.fading = False
         self.quiet_decks: set[int] = set()
-        self.passage_s: float | None = None  # where the DJ passage is, moved by the test
-        self.found = True  # the deck's sound is found in the passage
-        self.ahead: float | None = 0.3
         self.trims = [1.0, 1.0]  # volume levelling, not in calls: most tests do not look at it
 
     def set_trim(self, deck: int, gain: float) -> None:
@@ -206,37 +203,11 @@ class FakeMixer:
 
     def set_live(self, deck: int) -> None:
         self.calls.append(("live", deck))
-        self.live, self.fading, self.passage_s = deck, False, None
+        self.live, self.fading = deck, False
 
     def crossfade(self, to: int, seconds: float) -> None:
         self.calls.append(("fade", to, seconds))
         self.live, self.fading = to, seconds > 0
-
-    def trim(self, deck: int) -> float:
-        return self.trims[deck]
-
-    def enter(self, pcm, expected_s: float) -> bool:
-        self.calls.append(("enter", round(expected_s, 2)))
-        if self.found:
-            self.passage_s = expected_s
-        return self.found
-
-    def leave(self, deck: int) -> float | None:
-        self.calls.append(("leave", deck))
-        if self.ahead is not None and self.ahead >= 0:
-            self.passage_s, self.live = None, deck
-        return self.ahead
-
-    def leave_fading(self, deck: int, seconds: float) -> None:
-        self.calls.append(("leave fading", deck, seconds))
-        self.fading = True
-
-    def hold(self, on: bool) -> None:
-        if self.passage_s is not None:
-            self.calls.append(("hold", on))
-
-    def scale(self, factor: float) -> None:
-        self.calls.append(("scale", round(factor, 3)))
 
     def reset_level(self, deck: int) -> None:
         self.calls.append(("reset", deck))

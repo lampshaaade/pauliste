@@ -38,7 +38,7 @@ COPY mopidy.conf.template /etc/mopidy/mopidy.conf.template
 COPY entrypoint.sh /entrypoint.sh
 COPY cache_trim.py logwatch.py loudness.py /usr/local/bin/
 RUN chmod +x /entrypoint.sh && useradd -m -G audio player \
-    && mkdir -p /var/lib/mopidy/data /var/lib/mopidy/cache/youtube /var/lib/pauliste-status \
+    && mkdir -p /var/lib/mopidy/data /var/lib/mopidy/cache /var/lib/pauliste-status \
     && chown -R player /var/lib/mopidy /var/lib/pauliste-status
 USER player
 EXPOSE 6680 5555 5556

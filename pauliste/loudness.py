@@ -1,6 +1,7 @@
 """Volume levelling: one gain per track, from its loudness measured ahead of time.
 
-Each Mopidy deck measures the YouTube and Bandcamp tracks it has downloaded (deploy/mopidy/loudness.py, EBU R128)
+Each Mopidy deck measures the YouTube and Bandcamp tracks it has downloaded and the Subsonic ones it has loaded
+(deploy/mopidy/loudness.py, EBU R128)
 and writes <status dir>/loudness/<video id>.json. Before a track starts, its gain brings it to
 TARGET_LUFS. The gain is fixed for the whole track: nothing pumps during a song, and a soft
 intro stays soft (R128 leaves quiet passages out of the measure). A track not measured yet plays
@@ -29,6 +30,8 @@ def file_key(uri: str) -> str | None:
     """Name of the track's file in Mopidy's cache (for Bandcamp: file_key in deploy/mopidy/bandcamp)."""
     if uri.startswith("bandcamp:track:"):
         return "bc" + hashlib.sha1(uri.encode()).hexdigest()[:16]
+    if uri.startswith("subidy:song:"):  # streamed, no file: only its loudness has this name
+        return "sb" + hashlib.sha1(uri.encode()).hexdigest()[:16]
     m = _VIDEO.match(uri)
     return m.group(1) if m else None
 

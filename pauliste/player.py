@@ -43,7 +43,6 @@ FALLBACK_TRIES = 5  # Spotify tracks looked up on YouTube per tick before giving
 
 class Player:
     decks = False  # one Mopidy: no crossfade
-    dj_available = False  # DJ transitions: two decks, their files and the Rubber Band program
 
     def next_status(self) -> dict | None:
         """The next track and whether it is loaded (two decks only)."""

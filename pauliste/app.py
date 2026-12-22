@@ -742,7 +742,6 @@ def create_app(
         data["radio"] = {"on": party.radio, "listeners": radio.count,
                          "page": radio_invite, "url": radio_base + radio_url("pauliste.m3u")} if radio else None
         data["decks"] = player.decks  # two Mopidy: crossfade available
-        data["dj_available"] = player.dj_available
         data["party_url"] = f"{settings.public_url}/?code={settings.party_code}"
         data["health"] = health.warnings()
         data["next_ready"] = player.next_status()
@@ -811,11 +810,6 @@ def create_app(
     @app.post("/api/host/normalize", dependencies=[host])
     async def host_normalize(body: dict = Body(...)):
         party.set_normalize(bool(body.get("on", True)))
-        return {"ok": True}
-
-    @app.post("/api/host/dj", dependencies=[host])
-    async def host_dj(body: dict = Body(...)):
-        party.set_dj(bool(body.get("on", True)))
         return {"ok": True}
 
     @app.post("/api/host/fade", dependencies=[host])
@@ -1008,7 +1002,6 @@ def build_player(settings: Settings, party: Party, mopidy, resolver, http, hub: 
     refusals = Refusals(settings.status_dir)
     if hub is not None and settings.mopidy_url_b and settings.audio_source_b and settings.audio_source:
         from .decks import DeckPlayer
-        from .dj import PassageMaker
         from .loudness import Loudness
         from .mixer import Mixer
         from .mopidy import MopidyClient
@@ -1017,7 +1010,6 @@ def build_player(settings: Settings, party: Party, mopidy, resolver, http, hub: 
         decks = [mopidy, MopidyClient(settings.mopidy_url_b, http)]
         player = DeckPlayer(party, decks, mixer, resolver, settings.fallback_uris,
                             loudness=Loudness(Path(settings.status_dir) / "loudness"),
-                            dj=PassageMaker([Path(d) for d in settings.music_caches], Path(settings.data_dir) / "dj"),
                             listening=someone_listening(hub, radio), on_skip=hub.flush, refusals=refusals)
         return player, mixer
     player = Player(
@@ -1039,6 +1031,7 @@ def main() -> FastAPI:
     from .tokens import TokenBook
 
     logging.basicConfig(level=logging.INFO)
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # it logs whole addresses, the Subsonic login with them
     settings = Settings.from_env()
     http = httpx.AsyncClient(headers={"User-Agent": "pauliste-jukebox/0.1"})
     mopidy = MopidyClient(settings.mopidy_url, http)
