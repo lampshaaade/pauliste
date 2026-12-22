@@ -14,7 +14,10 @@ export function bandsFromDb(db, sampleRate, nBands = 48) {
     const lo = F_MIN * ratio ** (b / nBands), hi = F_MIN * ratio ** ((b + 1) / nBands);
     let level = -Infinity;
     for (let i = Math.ceil(lo / hz); i * hz < hi && i < db.length; i++) level = Math.max(level, db[i]);
-    if (Math.ceil(lo / hz) * hz >= hi) level = db[Math.round(Math.sqrt(lo * hi) / hz)]; // band narrower than a bin
+    if (Math.ceil(lo / hz) * hz >= hi) { // band narrower than a bin: the value between the two nearest
+      const f = Math.sqrt(lo * hi) / hz, i = Math.min(Math.floor(f), db.length - 2), t = f - i;
+      level = db[i] * (1 - t) + db[i + 1] * t;
+    }
     out.push(Math.min(1, Math.max(0, (level - DB_FLOOR) / -DB_FLOOR)));
   }
   return out;
@@ -112,12 +115,13 @@ export class LaptopPlayer {
     };
   }
 
-  /** Bars of the sound being heard, or null when not playing. */
-  levels() {
+  /** Bars of the sound being heard (48, or as many as the theme draws), or null when not playing. */
+  levels(nBands = 48) {
     if (this.status !== "playing" || !this.analyser) return null;
     this.analyser.getFloatFrequencyData(this.db);
-    const now = bandsFromDb(this.db.map((v) => v + ANALYSER_GAIN_DB), RATE);
-    this.bars = now.map((v, i) => Math.max(v, (this.bars ? this.bars[i] : 0) * 0.93));
+    const now = bandsFromDb(this.db.map((v) => v + ANALYSER_GAIN_DB), RATE, nBands);
+    const before = this.bars && this.bars.length === nBands ? this.bars : null;
+    this.bars = now.map((v, i) => Math.max(v, (before ? before[i] : 0) * 0.93));
     return this.bars;
   }
 

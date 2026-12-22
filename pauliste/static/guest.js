@@ -16,6 +16,7 @@ const MESSAGES = {
   closed: () => "La soirée est terminée. Merci d'être venu·e.",
   network: () => "Connexion perdue, réessaie.",
   unavailable: () => "Le lecteur redémarre, réessaie dans un instant.",
+  source_down: () => "Cette source ne répond pas pour l'instant. Essaie Tout.",
 };
 const ADDED = "Ajouté. Il passera à ton tour.";
 const SOURCES = { spotify: "Spotify", subsonic: "Bibliothèque", youtube: "YouTube" };
@@ -92,6 +93,8 @@ function renderMe() {
   $("join").classList.toggle("hidden", joined);
   $("app").classList.toggle("hidden", !joined);
   if (!joined) return;
+  $("me-name").textContent = me.guest.name;
+  $("me-name").classList.remove("hidden");
   const n = me.balance;
   $("balance").textContent = n;
   $("balance-label").textContent = n > 1 ? "jetons" : "jeton";
@@ -189,16 +192,57 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-function renderState(s) {
-  const now = $("now");
-  if (s.now_playing) {
-    const t = s.now_playing;
-    now.innerHTML = `<div class="cover" style="${t.image ? `background-image:url('${esc(t.image)}')` : ""}"></div>
-      <div class="meta"><div class="title">${esc(t.title)}</div><div class="artist">${esc(t.artist)}</div>
-      <div class="who">${t.guest_name ? "Ajouté par " + esc(t.guest_name) : "Playlist de la soirée"}</div></div>`;
-  } else {
-    now.innerHTML = `<div class="cover"></div><div class="empty">Rien ne joue pour l'instant</div>`;
+// ---- now playing: the cover dissolves once loaded, the words come in softly, a progress bar
+let nowState = null, shownId, coverLayer = 0, coverSeq = 0, clockOffset = 0;
+function cssUrl(u) { return `url('${String(u).replace(/['\\\n]/g, encodeURIComponent)}')`; }
+function mmss(s) { s = Math.max(0, Math.floor(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+
+function showCover(url) {
+  const box = document.querySelector("#now .cover"), [a, b] = box.querySelectorAll("i");
+  coverLayer ^= 1;
+  const next = coverLayer ? b : a, prev = coverLayer ? a : b;
+  next.style.backgroundImage = url ? cssUrl(url) : "none";
+  next.classList.toggle("on", !!url);
+  prev.classList.remove("on");
+  box.classList.toggle("has-image", !!url);
+}
+
+function renderNow(s) {
+  nowState = s;
+  if (s.server_time) clockOffset = s.server_time - Date.now() / 1000;
+  const t = s.now_playing, now = $("now");
+  now.classList.toggle("idle", !t);
+  const id = t ? t.id : null;
+  if (id !== shownId) {
+    shownId = id;
+    if (t) {
+      now.querySelector(".title").textContent = t.title;
+      now.querySelector(".artist").textContent = t.artist;
+      now.querySelector(".who").textContent = t.guest_name ? "Ajouté par " + t.guest_name : "Playlist de la soirée";
+      now.querySelectorAll(".meta > div").forEach((el) => { el.classList.remove("swap-in"); void el.offsetWidth; el.classList.add("swap-in"); });
+    }
+    const seq = ++coverSeq, url = t && t.image;
+    if (!url) showCover(null);
+    else { const pic = new Image(); pic.onload = () => seq === coverSeq && showCover(url); pic.onerror = () => seq === coverSeq && showCover(null); pic.src = url; }
   }
+  renderProgress();
+}
+
+function renderProgress() {
+  const s = nowState, t = s && s.now_playing, dur = t && t.duration_ms ? t.duration_ms / 1000 : 0;
+  const show = !!(t && dur && s.now_playing_since != null);
+  $("progress").classList.toggle("hidden", !show);
+  if (!show) return;
+  const end = s.paused_at != null ? s.paused_at : Date.now() / 1000 + clockOffset;
+  const pos = Math.min(dur, Math.max(0, end - s.now_playing_since));
+  document.querySelector("#progress .fill").style.transform = `scaleX(${(pos / dur).toFixed(4)})`;
+  $("p-pos").textContent = mmss(pos);
+  $("p-dur").textContent = mmss(dur);
+}
+setInterval(renderProgress, 1000);
+
+function renderState(s) {
+  renderNow(s);
   $("queue").innerHTML = s.queue.map((t) =>
     `<li class="numbered"><span class="item"><span class="t">${esc(t.title)}</span><span class="a">${esc(t.artist)}</span></span>
      <span class="by">${esc(t.guest_name || "")}</span></li>`).join("");
@@ -254,6 +298,7 @@ function searchStatus(text) {
 
 let searchTimer = null;
 let searchCtl = null;
+let searchSource = ""; // "" = every source, as before
 
 function onSearchInput() {
   clearTimeout(searchTimer);
@@ -274,7 +319,8 @@ async function search(q) {
   searchCtl = new AbortController();
   searchStatus("Recherche");
   try {
-    const r = await fetch("/api/search?q=" + encodeURIComponent(q), { credentials: "same-origin", signal: searchCtl.signal });
+    const src = searchSource ? "&source=" + searchSource : "";
+    const r = await fetch("/api/search?q=" + encodeURIComponent(q) + src, { credentials: "same-origin", signal: searchCtl.signal });
     const data = await r.json().catch(() => ({}));
     if (q !== $("link").value.trim()) return; // typed on meanwhile
     if (!r.ok) { $("results").innerHTML = ""; searchStatus(errorText(data.error)); return; }
@@ -334,6 +380,13 @@ async function start() {
   $("join-form").addEventListener("submit", join);
   $("add-form").addEventListener("submit", add);
   $("link").addEventListener("input", onSearchInput);
+  $("sources").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-source]");
+    if (!btn) return;
+    searchSource = btn.dataset.source;
+    $("sources").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+    onSearchInput(); // same text, new source
+  });
   $("results").addEventListener("click", onResultClick);
   $("install-btn").addEventListener("click", onInstall);
   $("install-later").addEventListener("click", () => {

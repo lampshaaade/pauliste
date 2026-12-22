@@ -25,7 +25,10 @@ from .resolve import ResolveError, Resolver
 
 log = logging.getLogger(__name__)
 
-START_TIMEOUT_S = 8
+# A YouTube start: page, anti-bot check, a wait YouTube imposes before each download (~6 s),
+# first bytes. 15 s is common, so 8 s skipped good tracks.
+START_TIMEOUT_S = 30
+SEEK_END_MARGIN_MS = 2000  # a seek lands at least this far from the end
 STALL_TIMEOUT_S = 10
 END_TOLERANCE_MS = 5000
 AHEAD = 2  # tracks given to Mopidy after the current one
@@ -36,6 +39,10 @@ FALLBACK_TRIES = 5  # Spotify tracks looked up on YouTube per tick before giving
 
 class Player:
     decks = False  # one Mopidy: no crossfade
+
+    def next_status(self) -> dict | None:
+        """The next track and whether it is loaded (two decks only)."""
+        return None
     def __init__(
         self,
         party: Party,
@@ -106,6 +113,8 @@ class Player:
                 self.current = None
                 self.party.set_now_playing(None)
             return
+        if self.party.paused_at is not None:
+            return  # paused by the host: nothing moves, nothing is a stall
         if self.listening and not self.listening():
             if self.current and self._absent_since is None:
                 self._absent_since = self.clock()
@@ -131,11 +140,14 @@ class Player:
         pos = await self.mopidy.position_ms()
         now = self.clock()
         if state == "playing":
+            if not self._seen_playing:
+                self._last_change = now  # the start wait counts from here, not from the load
             self._seen_playing = True
+            self.party.align_elapsed(pos / 1000)
             if pos != self._last_pos:
                 self._last_pos = pos
                 self._last_change = now
-            elif now - self._last_change >= STALL_TIMEOUT_S:
+            elif now - self._last_change >= (STALL_TIMEOUT_S if self._last_pos else START_TIMEOUT_S):  # still at 0: starting
                 duration = self.current.track.duration_ms
                 if duration is not None and pos >= duration - END_TOLERANCE_MS:
                     await self._advance()  # finished: it is the next one that does not come
@@ -388,6 +400,7 @@ class Player:
                 return False  # already over
             if now is None and self.listening and not self.listening():
                 return False  # nothing to skip, and nobody to hear the next one
+            self.party.set_paused(False)  # a skip plays the next track
             try:
                 if self.on_skip:  # silence now: loading the next track can take seconds
                     await self.mopidy.stop()
@@ -396,6 +409,63 @@ class Player:
             except MopidyError:
                 self.party.set_mopidy_ok(False)
             return True
+
+    async def seek(self, item_id: str, position_ms: int) -> bool:
+        """Host moves within the track playing. False if it is no longer the one playing."""
+        async with self._lock:
+            now = self.party.now_playing
+            if now is None or now.id != item_id or self.current is None or not self._can_seek():
+                return False
+            end = now.track.duration_ms
+            position_ms = max(0, min(int(position_ms), end - SEEK_END_MARGIN_MS if end else int(position_ms)))
+            try:
+                await self._seek_live(position_ms)
+            except MopidyError:
+                self.party.set_mopidy_ok(False)
+                return False
+            if self.on_skip:
+                self.on_skip()  # the laptop drops what it holds: the new place is heard at once
+            self.party.set_elapsed(position_ms / 1000)
+            self._last_pos, self._last_change = position_ms, self.clock()
+            return True
+
+    def _can_seek(self) -> bool:
+        return True
+
+    async def _seek_live(self, position_ms: int) -> None:
+        await self.mopidy.seek(position_ms)
+
+    async def pause(self) -> bool:
+        """Host pause. False when nothing is playing."""
+        async with self._lock:
+            if self.party.closed or self.party.now_playing is None or self.party.paused_at is not None:
+                return False
+            try:
+                await self._pause_decks()
+            except MopidyError:
+                self.party.set_mopidy_ok(False)
+                return False
+            self.party.set_paused(True)
+            return True
+
+    async def resume(self) -> bool:
+        async with self._lock:
+            if self.party.paused_at is None:
+                return False
+            try:
+                await self._resume_decks()
+            except MopidyError:
+                self.party.set_mopidy_ok(False)
+                return False
+            self.party.set_paused(False)
+            self._last_change = self.clock()  # the stall check starts again from now
+            return True
+
+    async def _pause_decks(self) -> None:
+        await self.mopidy.pause()
+
+    async def _resume_decks(self) -> None:
+        await self.mopidy.resume()
 
     async def set_volume(self, level: int) -> None:
         await self.mopidy.set_volume(level)

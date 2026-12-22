@@ -19,6 +19,7 @@ from .mopidy import MopidyError
 _TRACK_URI = re.compile(r"^(spotify:track:[A-Za-z0-9]+|youtube:video:[A-Za-z0-9_-]+|subidy:song:[A-Za-z0-9_-]+)$")
 SEARCH_LIMIT = 10
 SEARCH_ENOUGH = 5  # YouTube is only asked when Spotify + Subsonic found fewer than this
+SEARCH_SOURCES = {"spotify": "spotify:", "subsonic": "subidy:", "youtube": "youtube:"}
 
 ErrorCode = Literal["not_a_track", "not_found", "unsupported", "no_youtube"]
 
@@ -34,6 +35,13 @@ class SubsonicCreds:
     url: str
     user: str
     password: str
+
+
+def subsonic_params(creds: SubsonicCreds) -> dict:
+    """Subsonic's token login: the password itself never travels."""
+    salt = secrets.token_hex(6)
+    token = hashlib.md5((creds.password + salt).encode()).hexdigest()
+    return {"u": creds.user, "t": token, "s": salt, "v": "1.16.1", "c": "pauliste", "f": "json"}
 
 
 class Library(Protocol):
@@ -73,10 +81,12 @@ class Resolver:
         track = await self._lookup(uri)
         return await self.to_youtube(track) if track.source == "spotify" else track
 
-    async def search(self, text: str) -> list[Track]:
-        """Spotify first, then Subsonic, then YouTube only if still short of results.
-        Raises MopidyError only if every source failed."""
-        sources = ["spotify:", "subidy:", "youtube:"]
+    async def search(self, text: str, source: str | None = None) -> list[Track]:
+        """Spotify first, then Subsonic, then YouTube only if still short of results; or one
+        source only (SEARCH_SOURCES). Raises MopidyError only if every source asked failed."""
+        if source is not None and source not in SEARCH_SOURCES:
+            raise ValueError(f"unknown search source: {source}")
+        sources = [SEARCH_SOURCES[source]] if source else list(SEARCH_SOURCES.values())
         found: list[Track] = []
         seen_uri: set[str] = set()
         seen_song: set[tuple[str, str]] = set()
@@ -161,9 +171,7 @@ class Resolver:
     async def _subsonic_share(self, share_id: str) -> Track:
         if not self.subsonic:
             raise ResolveError("unsupported")
-        salt = secrets.token_hex(6)
-        token = hashlib.md5((self.subsonic.password + salt).encode()).hexdigest()
-        params = {"u": self.subsonic.user, "t": token, "s": salt, "v": "1.16.1", "c": "pauliste", "f": "json"}
+        params = subsonic_params(self.subsonic)
         try:
             r = await self.http.get(f"{self.subsonic.url.rstrip('/')}/rest/getShares", params=params, timeout=10)
             data = r.json()["subsonic-response"]

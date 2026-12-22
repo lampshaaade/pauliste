@@ -33,6 +33,7 @@ class Settings:
     subsonic_user: str | None = None
     subsonic_password: str | None = None
     ios_shortcut_url: str | None = None
+    status_dir: str = "/var/lib/pauliste-status"  # written by the Mopidy log watch (expired YouTube cookies)
     secure_cookies: bool = True
     spectrum_source: tuple[str, int] | None = None  # Mopidy's PCM tee, "host:port"
     audio_source: tuple[str, int] | None = None  # sound for the laptop; empty = Mopidy plays on its sound card
@@ -68,6 +69,7 @@ class Settings:
             ios_shortcut_url=(e.get("IOS_SHORTCUT_URL") or None),
             secure_cookies=e.get("SECURE_COOKIES", "1") != "0",
             spectrum_source=_host_port(e.get("SPECTRUM_SOURCE")),
+            status_dir=e.get("STATUS_DIR") or "/var/lib/pauliste-status",
             audio_source=_host_port(e.get("AUDIO_SOURCE")),
             audio_buffer_s=float(e.get("AUDIO_BUFFER_S") or 1.5),
             mopidy_url_b=(e.get("MOPIDY_URL_B") or None),

@@ -233,3 +233,26 @@ async def test_resolve_uri_only_accepts_track_uris(env, uri, ok):
         with pytest.raises(ResolveError) as e:
             await r.resolve_uri(uri)
         assert e.value.code == "unsupported"
+
+
+@pytest.mark.parametrize(("source", "uri"), [("spotify", "spotify:"), ("subsonic", "subidy:"), ("youtube", "youtube:")])
+async def test_search_one_source_only(env, source, uri):
+    fake, r = env
+    asked = []
+    orig = fake.search
+
+    async def spy(query, uris):
+        asked.append(uris)
+        return await orig(query, uris)
+
+    fake.search = spy
+    fake.search_results[f"{uri}|any=abba"] = [t(f"{uri}x{i}", f"Song {i}", "ABBA") for i in range(12)]
+    res = await r.search("abba", source)
+    assert asked == [[uri]]
+    assert len(res) == 10  # the full list from that source, not the 5 that stop the mixed search
+
+
+async def test_search_unknown_source_is_refused(env):
+    _, r = env
+    with pytest.raises(ValueError):
+        await r.search("abba", "deezer")

@@ -48,6 +48,12 @@ def track_from_mopidy(d: dict) -> Track:
     )
 
 
+# Starting a YouTube track runs yt-dlp inside these calls: page, anti-bot check, then a wait
+# YouTube imposes before the download (about 6 s). Mopidy is fine meanwhile, just slow.
+SLOW_CALL_S = 45.0
+SLOW_METHODS = frozenset({"core.playback.play", "core.tracklist.add"})
+
+
 class MopidyClient:
     def __init__(self, base_url: str, http: httpx.AsyncClient, timeout: float = 10.0):
         self._url = base_url.rstrip("/") + "/mopidy/rpc"
@@ -58,7 +64,8 @@ class MopidyClient:
     async def call(self, method: str, **params: Any) -> Any:
         payload = {"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params}
         try:
-            r = await self._http.post(self._url, json=payload, timeout=self._timeout)
+            timeout = max(self._timeout, SLOW_CALL_S) if method in SLOW_METHODS else self._timeout
+            r = await self._http.post(self._url, json=payload, timeout=timeout)
             r.raise_for_status()
             body = r.json()
         except httpx.TimeoutException as e:

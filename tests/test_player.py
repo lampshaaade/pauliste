@@ -112,7 +112,7 @@ async def test_unplayable_track_refunded_and_skipped(env):
     fake.unplayable = {YT.uri}
     await player.tick()
     assert party.tokens.balance(g.id) == 2
-    clock.t += 7
+    clock.t += 29
     await player.tick()
     assert fake.played == [YT.uri]
     clock.t += 1
@@ -130,8 +130,10 @@ async def test_stalled_track_skipped(env):
     await party.add("b", link(YT2))
     await player.tick()
     await player.tick()
+    fake.position = 4000  # it played a little
+    await player.tick()
     clock.t += 10
-    await player.tick()  # position never moved while "playing"
+    await player.tick()  # then the position stopped moving while "playing"
     assert fake.played == [YT.uri, YT2.uri]
 
 
@@ -427,7 +429,7 @@ async def test_failed_track_is_refunded_once_when_fallback_search_fails(env):
         raise MopidyError("timeout")
 
     fake.search = broken
-    clock.t += 8
+    clock.t += 30
     for _ in range(4):
         await player.tick()
     assert party.tokens.balance(g.id) == 3

@@ -1,7 +1,7 @@
 [project]
 name = "pauliste"
 version = "0.1.0"
-description = "Jukebox de soirée à jetons"
+description = "Self-hosted party jukebox: your guests are the DJ, one token at a time"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",

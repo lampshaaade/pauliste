@@ -1,0 +1,177 @@
+# Pauliste
+
+[English](README.md) · **Français**
+
+**Vos invités sont le DJ, un jeton à la fois.**
+
+Pauliste est un juke-box à héberger chez soi pour les soirées. Les invités scannent un code sur la télé, choisissent
+un titre sur leur téléphone et dépensent un jeton. Chacun passe à son tour, les titres s'enchaînent en fondu, et le
+laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui passe.
+
+<img src="docs/images/ecran.png" alt="Écran TV : pochette, titre, spectre et titres suivants" width="800">
+
+<p>
+  <img src="docs/images/invite.png" alt="Page invité : titre en cours et jetons" width="260">
+  <img src="docs/images/recherche.png" alt="Page invité : résultats de recherche et file d'attente" width="260">
+  <img src="docs/images/hote.png" alt="Page hôte : commandes de lecture et file d'attente" width="260">
+</p>
+
+## Ce que ça fait
+
+**Pour les invités**
+
+- Ni compte ni magasin d'applis : on scanne le QR code, on choisit un pseudo, on cherche ou on colle un lien.
+- Une fois sur l'écran d'accueil, Pauliste apparaît dans le menu Partager du téléphone, pour ajouter un titre
+  directement depuis Spotify, Deezer ou YouTube (sur iPhone, avec un [raccourci](docs/ios-shortcut.md)).
+- Les jetons évitent qu'une seule personne monopolise la musique : 3 au départ, un de plus toutes les 20 minutes,
+  5 au maximum. Un titre coûte un jeton.
+- La file est équitable : les invités passent chacun leur tour, quel que soit le nombre de titres ajoutés.
+
+**Pour l'hôte**, sur `/host` avec un code PIN
+
+- Pause, avance dans le titre, titre suivant, volume et durée du fondu. Un voyant indique quand le titre suivant est
+  chargé : passer fait alors un fondu au lieu d'une coupure.
+- Retirer un titre (le jeton est rendu), donner ou retirer des jetons, bloquer un invité, fermer la soirée.
+- Des playlists de secours prennent le relais quand la file est vide.
+- Des avertissements si le serveur Subsonic est injoignable, si Spotify est déconnecté au démarrage ou si les
+  cookies YouTube ont expiré.
+
+**Sur la télé**, sur `/screen`
+
+- Joue le son et affiche la pochette, le titre, qui l'a ajouté, la suite, le QR code et un spectre en direct.
+- Six thèmes au choix.
+- Si le laptop se déconnecte, la musique se met en pause et reprend à son retour.
+
+### Sources musicales
+
+| Source | Recherche | Liens partagés | Playlists de secours | Son |
+|---|---|---|---|---|
+| YouTube / YouTube Music | oui | oui | oui | YouTube |
+| Spotify | oui | oui | oui | joué depuis YouTube |
+| Deezer | non | oui | non | joué depuis YouTube |
+| Subsonic, Navidrome, gonic | oui | liens de partage | oui | votre serveur |
+
+Spotify ne fournit plus le son aux lecteurs tiers : Pauliste retrouve le même titre sur YouTube. Spotify et Subsonic
+sont facultatifs, YouTube marche sans compte. Pour un titre sans pochette, Pauliste la demande à votre serveur
+Subsonic, sinon à la recherche publique de Deezer.
+
+## Installation
+
+Il faut une machine avec Docker (un petit serveur, un NAS ou le laptop lui-même) et, pour que les
+invités s'y connectent depuis leur téléphone, une adresse en **HTTPS** : l'installation sur l'écran d'accueil et le
+partage depuis les applis l'exigent.
+
+```bash
+git clone https://github.com/lampshaaade/pauliste.git && cd pauliste
+cp deploy/pauliste.env.example pauliste.env
+cp deploy/mopidy.env.example mopidy.env    # facultatif : Spotify, Subsonic
+```
+
+Dans `pauliste.env`, remplir au minimum :
+
+| Variable | Rôle |
+|---|---|
+| `PARTY_CODE` | Code de la soirée, contenu dans le QR code. Le changer coupe l'accès aux anciens invités. |
+| `HOST_PIN` | Code de la page `/host`. |
+| `COOKIE_SECRET` | Une longue chaîne aléatoire : `python -c "import secrets;print(secrets.token_hex(32))"` |
+| `PUBLIC_URL` | L'adresse publique en HTTPS, par exemple `https://pauliste.example.org`. |
+
+Puis :
+
+```bash
+docker compose up -d --build
+```
+
+L'app écoute sur `http://127.0.0.1:8000`. Faites pointer votre reverse proxy dessus. Avec Caddy, qui obtient le
+certificat tout seul :
+
+```
+pauliste.example.org {
+    reverse_proxy 127.0.0.1:8000
+}
+```
+
+Avec Traefik, ajoutez au service `pauliste` le réseau de Traefik et les étiquettes habituelles
+(`traefik.http.routers.pauliste.rule=Host(...)`, port `8000`), et retirez la ligne `ports`.
+
+Pour un simple essai sur la machine, sans HTTPS : `PUBLIC_URL=http://localhost:8000` et `SECURE_COOKIES=0`
+dans `pauliste.env`.
+
+## Le jour de la soirée
+
+1. Sur le laptop branché à l'ampli et à la télé, ouvrir l'adresse donnée sur `/host` (section « Écran TV »),
+   entrer le PIN et choisir « Lancer le son ». Mettre le navigateur en plein écran.
+2. Sur `/host`, choisir une playlist de secours et un thème.
+3. Les invités scannent le QR code affiché sur la télé.
+
+## Réglages
+
+| Variable | Fichier | Par défaut | Rôle |
+|---|---|---|---|
+| `TOKENS_INITIAL`, `TOKENS_REFILL_MINUTES`, `TOKENS_CAP` | `pauliste.env` | 3, 20, 5 | Jetons de départ, minutes par jeton, maximum. Aussi sur `/host`. |
+| `AUDIO_BUFFER_S` | `pauliste.env` | 1.5 | Réserve de son sur le laptop, en secondes. Plus = moins de coupures, plus de retard. |
+| `FALLBACK_URIS` | `pauliste.env` | vide | Playlists de secours au démarrage. Plus simple : les choisir sur `/host`. |
+| `SUBSONIC_URL`, `SUBSONIC_USER`, `SUBSONIC_PASSWORD` | **les deux** | vide | Serveur Subsonic, Navidrome ou gonic. `mopidy.env` pour la musique, `pauliste.env` pour les pochettes, les liens de partage et les avertissements. |
+| `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | `mopidy.env` | vide | Identifiants Mopidy-Spotify ([à obtenir ici](https://mopidy.com/ext/spotify/#authentication)). |
+| `YOUTUBE_CACHE_MB` | `mopidy.env` | 250 | Cache YouTube par lecteur, en Mo (0 = sans limite). Les plus anciens téléchargements partent en premier ; ceux des 7 dernières heures restent. |
+| `IOS_SHORTCUT_URL` | `pauliste.env` | vide | Raccourci iPhone pour partager depuis Spotify ou Deezer, voir [docs/ios-shortcut.md](docs/ios-shortcut.md). |
+
+### Compte YouTube (facultatif)
+
+Sans compte, YouTube peut finir par bloquer une adresse IP qui télécharge beaucoup (« Sign in to confirm you're not
+a bot » dans les journaux de Mopidy). Pour l'éviter, donnez à Mopidy les cookies d'un compte YouTube :
+
+1. Prenez un **compte secondaire**, car YouTube peut suspendre un compte utilisé par un programme. Ouvrez une fenêtre
+   de navigation privée, connectez-vous à YouTube, puis allez sur `https://www.youtube.com/robots.txt` dans le même
+   onglet. Exportez les cookies de youtube.com au format `cookies.txt` avec une extension comme « Get cookies.txt
+   LOCALLY », et fermez aussitôt la fenêtre, sans vous déconnecter. Sinon, YouTube renouvelle les cookies et ceux du
+   fichier ne marchent plus.
+2. Enregistrez le fichier sous `youtube/cookies.txt`, à côté de `compose.yml`, lisible par l'utilisateur 1000 du
+   conteneur, puis lancez `docker compose restart mopidy mopidy-b`.
+
+Ce fichier donne accès au compte : ne le mettez jamais dans git. Les cookies finissent par expirer, et `/host` vous
+prévient quand il faut refaire l'export.
+
+### Variantes
+
+- **Un seul lecteur**, si la machine est modeste : retirez le service `mopidy-b` et les variables `MOPIDY_URL_B` et
+  `AUDIO_SOURCE_B` de `compose.yml`. Les titres s'enchaînent alors sans fondu.
+- **Le son par la carte son de la machine** plutôt que par le navigateur, par exemple un Raspberry Pi avec un DAC
+  USB : `AUDIO_OUTPUT=alsa` et `ALSA_DEVICE` pour Mopidy, avec `devices: ["/dev/snd:/dev/snd"]`, un seul lecteur, et
+  sans `AUDIO_SOURCE` pour l'app.
+
+## Comment ça marche
+
+```
+téléphones ──HTTPS──► reverse proxy ──► pauliste ◄── son ── mopidy, mopidy-b
+                                           │
+laptop + ampli + télé ◄──── son + écran ───┘
+```
+
+| Conteneur | Rôle |
+|---|---|
+| `pauliste` | L'app web (Python, FastAPI) : invités, jetons, file et pages. Mélange le son des deux lecteurs et l'envoie au laptop. |
+| `mopidy`, `mopidy-b` | Deux lecteurs [Mopidy](https://mopidy.com) (YouTube, Spotify, Subsonic) qui se relaient : l'un joue pendant que l'autre charge le titre suivant. Jamais exposés. |
+
+## Développement
+
+```bash
+uv sync
+uv run pytest                                   # tests de l'app
+node --test "tests/js/*.test.mjs"               # tests du lecteur dans le navigateur
+uv run python scripts/dev_server.py --browser   # démo sans Mopidy : http://localhost:8000/?code=demo, PIN 1234
+uv run python scripts/dev_server.py --browser --decks   # idem, avec deux lecteurs et les fondus
+```
+
+Sans fichiers audio dans `data/demo-audio` (`.m4a`, `.mp3`, `.opus`), la démo est muette et accélérée.
+Avec `--browser`, seule la page `/screen` produit du son.
+
+## Licence et crédits
+
+Code sous licence [MIT](LICENSE). Les pochettes visibles sur les captures appartiennent à leurs ayants droit et ne
+servent qu'à montrer l'app.
+
+- Police [Figtree](https://github.com/erikdkennedy/figtree), licence SIL Open Font License ([texte](pauliste/static/fonts/OFL.txt)).
+- Icônes [Lucide](https://lucide.dev), licence ISC.
+- Lecture par [Mopidy](https://mopidy.com) avec Mopidy-YouTube, Mopidy-Spotify et Mopidy-Subidy.
+- Mise en forme des pages guidée par [unslop](https://github.com/heydamir/unslop) de Damir Sokolovsky, CC BY 4.0.

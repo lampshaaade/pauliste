@@ -21,6 +21,8 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Request, WebSocket, W
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from .art import ArtFinder, art_url
+from .health import Health
 from .audio import AudioHub, Listener
 from .config import Settings
 from .links import parse_playlist
@@ -28,6 +30,7 @@ from .mopidy import MopidyError
 from .party import Party
 from .player import Player
 from .ratelimit import RateLimiter
+from .resolve import SEARCH_SOURCES
 from .spectrum import Analyzer, pcm_client, spectrum_events
 
 log = logging.getLogger(__name__)
@@ -140,11 +143,14 @@ def create_app(
     add_limit = RateLimiter(10, 60)
     search_limit = RateLimiter(30, 60)
 
+    health = Health(party.resolver.http, party.resolver.subsonic, settings.status_dir)
+
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
         tasks = []
         if start_player:
             tasks.append(asyncio.create_task(player.run()))
+            tasks.append(asyncio.create_task(health.run()))
             if settings.spectrum_source and mixer is None:  # with two decks the mix feeds the spectrum
                 tasks.append(asyncio.create_task(pcm_client(*settings.spectrum_source, analyzer)))
             if hub:
@@ -155,11 +161,14 @@ def create_app(
                     tasks.append(asyncio.create_task(hub.pad_loop()))
                 elif settings.audio_source:
                     tasks.append(asyncio.create_task(hub.run(*settings.audio_source)))
+                else:  # sound fed from elsewhere (the demo): silences still padded
+                    tasks.append(asyncio.create_task(hub.pad_loop()))
         yield
         for task in tasks:
             task.cancel()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.health = health
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     def set_cookie(resp: Response, key: str, value: str, max_age: int = YEAR) -> None:
@@ -242,7 +251,7 @@ def create_app(
         data = {
             "name": "Pauliste",
             "short_name": "Pauliste",
-            "description": "Ajoute tes titres à la playlist de la soirée",
+            "description": "Le juke-box de la soirée dans ta poche : choisis un titre, dépense un jeton, à toi les enceintes",
             "lang": "fr",
             "id": "/",
             "start_url": start,
@@ -279,6 +288,24 @@ def create_app(
     @app.get("/api/state")
     async def state():
         return party.public_state()
+
+    art = ArtFinder(party.resolver.http, party.resolver.subsonic)
+    art_limit = RateLimiter(240, 60)
+
+    @app.get("/api/art")
+    async def cover(request: Request, uri: str = "", artist: str = "", title: str = ""):
+        """A cover for a track that came without one: Subsonic's own, else Deezer's."""
+        if not uri or len(uri) > 200 or len(artist) > 200 or len(title) > 200:
+            return Response(status_code=400)
+        if not art_limit.hit(client_ip(request)):
+            return Response(status_code=429)
+        found = await art.find(uri, artist, title)
+        cache = {"Cache-Control": "private, max-age=86400"}
+        if found is None:
+            return Response(status_code=404, headers={"Cache-Control": "private, max-age=60"})
+        if found.url:
+            return RedirectResponse(found.url, status_code=302, headers=cache)
+        return Response(found.data, media_type=found.content_type, headers=cache)
 
     @app.get("/api/events")
     async def events(request: Request):
@@ -332,22 +359,24 @@ def create_app(
         return JSONResponse(result.to_dict(), status_code=200 if result.ok else 400)
 
     @app.get("/api/search")
-    async def search(request: Request, q: str = ""):
+    async def search(request: Request, q: str = "", source: str = ""):
         q = q.strip()[:100]
+        if source and source not in SEARCH_SOURCES:
+            return JSONResponse({"error": "bad_source"}, status_code=400)
         if len(q) < 2:
             return []
         device = device_of(request) or ""
         if not search_limit.hit(device or client_ip(request)):
             return JSONResponse({"error": "slow_down"}, status_code=429)
         try:
-            tracks = await party.resolver.search(q)
+            tracks = await party.resolver.search(q, source or None)
         except MopidyError:
-            return JSONResponse({"error": "unavailable"}, status_code=503)
+            return JSONResponse({"error": "source_down" if source else "unavailable"}, status_code=503)
         pending = [i.track for i in party.queue.ordered()]
         if party.now_playing:
             pending.append(party.now_playing.track)
         queued = {u for t in pending for u in (t.uri, t.origin)}
-        return [{**t.to_dict(), "queued": t.uri in queued} for t in tracks]
+        return [{**t.to_dict(), "image": art_url(t), "queued": t.uri in queued} for t in tracks]
 
     @app.get("/share")
     async def share(request: Request, text: str = "", url: str = "", title: str = ""):
@@ -441,6 +470,8 @@ def create_app(
         data["player"] = hub.status() if hub else None
         data["decks"] = player.decks  # two Mopidy: crossfade available
         data["party_url"] = f"{settings.public_url}/?code={settings.party_code}"
+        data["health"] = health.warnings()
+        data["next_ready"] = player.next_status()
         return data
 
     @app.post("/api/host/skip", dependencies=[host])
@@ -448,6 +479,18 @@ def create_app(
         item_id = (body or {}).get("item_id")
         skipped = await player.skip(item_id if isinstance(item_id, str) else None)
         return {"ok": True, "skipped": skipped}
+
+    @app.post("/api/host/seek", dependencies=[host])
+    async def host_seek(body: dict = Body(...)):
+        pos = body.get("position_ms")
+        if not isinstance(pos, (int, float)) or isinstance(pos, bool):
+            return JSONResponse({"error": "bad_position"}, status_code=400)
+        return {"ok": await player.seek(str(body.get("item_id", "")), int(pos))}
+
+    @app.post("/api/host/pause", dependencies=[host])
+    async def host_pause(body: dict = Body(...)):
+        ok = await (player.pause() if body.get("paused") else player.resume())
+        return {"ok": ok, "paused": party.paused_at is not None}
 
     @app.post("/api/host/remove", dependencies=[host])
     async def host_remove(body: dict = Body(...)):

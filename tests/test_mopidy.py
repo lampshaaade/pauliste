@@ -201,3 +201,22 @@ async def test_timeout_is_busy_not_down(client):
     respx.post(RPC).mock(side_effect=httpx.ReadTimeout("slow"))
     with pytest.raises(MopidyBusy):
         await client.call("core.playback.play")
+
+
+@respx.mock
+async def test_starting_a_youtube_track_may_take_longer_than_other_calls(client):
+    # YouTube makes yt-dlp wait about 6 s before each download, on top of its anti-bot check:
+    # starting a track can pass 10 s while Mopidy is fine. Other calls keep the short timeout.
+    waits = {}
+
+    def handler(request):
+        body = json.loads(request.content)
+        waits[body["method"]] = request.extensions["timeout"]["read"]
+        return ok([{"tlid": 7, "track": {"uri": "u"}}] if body["method"] == "core.tracklist.add" else None)
+
+    respx.post(RPC).mock(side_effect=handler)
+    await client.load_and_play("u")
+    await client.state()
+    assert waits["core.playback.play"] >= 45
+    assert waits["core.tracklist.add"] >= 45
+    assert waits["core.tracklist.clear"] == waits["core.playback.get_state"] == 10

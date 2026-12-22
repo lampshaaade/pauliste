@@ -30,6 +30,7 @@
 <main>
   <header class="top">
     <h1 class="wordmark"><span class="token" aria-hidden="true"></span>Pauliste</h1>
+    <span id="me-name" class="status me-name hidden"></span>
   </header>
   <div id="banner" class="banner hidden" role="status"></div>
 
@@ -44,6 +45,20 @@
   </section>
 
   <div id="app" class="hidden">
+    <!-- 2. What's playing, first and large -->
+    <section class="card hero">
+      <h2>En ce moment</h2>
+      <div id="now" class="now idle">
+        <div class="cover swap-cover"><i></i><i></i></div>
+        <div class="meta"><div class="title"></div><div class="artist"></div><div class="who"></div></div>
+        <div class="empty">Rien ne joue pour l'instant</div>
+      </div>
+      <div id="progress" class="progress hidden" aria-hidden="true">
+        <div class="track"><div class="fill"></div></div>
+        <div class="times"><span id="p-pos">0:00</span><span id="p-dur">0:00</span></div>
+      </div>
+    </section>
+
     <!-- 2. Install on the home screen -->
     <section id="install" class="card hidden">
       <h2>Pauliste sur ton téléphone</h2>
@@ -100,16 +115,16 @@
         <input id="link" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false"
                placeholder="Titre, artiste ou lien" aria-label="Chercher un titre ou coller un lien">
       </form>
+      <div id="sources" class="sources" role="group" aria-label="Chercher dans">
+        <button type="button" data-source="" aria-pressed="true">Tout</button>
+        <button type="button" data-source="spotify" aria-pressed="false">Spotify</button>
+        <button type="button" data-source="subsonic" aria-pressed="false">Bibliothèque</button>
+        <button type="button" data-source="youtube" aria-pressed="false">YouTube</button>
+      </div>
       <div id="search-status" class="small muted hidden"></div>
       <ul id="results" class="results"></ul>
       <p class="hint" id="share-hint">Tu peux aussi partager un titre depuis Spotify, Deezer ou YouTube.</p>
       <button id="paste" class="link hidden" type="button"><svg class="ico sm"><use href="#i-clipboard"/></svg>Coller un lien</button>
-    </section>
-
-    <!-- 4. What's playing -->
-    <section class="card">
-      <h2>En ce moment</h2>
-      <div id="now" class="now"><div class="cover"></div><div class="empty">Rien ne joue pour l'instant</div></div>
     </section>
 
     <section class="card">

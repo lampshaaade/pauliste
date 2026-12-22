@@ -1,7 +1,8 @@
 "use strict";
 /* TV screen: theme engine.
  *
- * A theme registers with registerTheme(id, {html, css, draw, item, onState, pixel}).
+ * A theme registers with registerTheme(id, {html, css, draw, item, onState, pixel, bands}).
+ *  - bands: how many frequency bands draw() wants in viz.levels (48 by default).
  *  - html: markup; fields are filled by data-f attributes:
  *      title, artist, by, cover (background image), bg (background image), queue (list),
  *      empty, time (elapsed m:ss), duration, progress (width %), marquee
@@ -51,7 +52,7 @@ function resize() {
 window.addEventListener("resize", resize);
 
 function frame(t) {
-  const heard = sound && sound.levels();
+  const heard = sound && sound.levels(theme && theme.bands);
   if (heard) viz.target = heard;
   const n = viz.target.length;
   if (viz.levels.length !== n) viz.levels = new Array(n).fill(0);
@@ -63,7 +64,9 @@ function frame(t) {
 
   if (state && state.now_playing && state.now_playing_since != null) {
     viz.playing = true;
-    viz.elapsed = Math.max(0, Date.now() / 1000 + clockOffset - state.now_playing_since - soundDelay());
+    viz.elapsed = state.paused_at != null // paused by the host: the laptop ends its buffer on that point
+      ? Math.max(0, state.paused_at - state.now_playing_since)
+      : Math.max(0, Date.now() / 1000 + clockOffset - state.now_playing_since - soundDelay());
     viz.duration = (state.now_playing.duration_ms || 0) / 1000;
     if (viz.duration) viz.elapsed = Math.min(viz.elapsed, viz.duration);
   } else {
@@ -234,7 +237,14 @@ async function offerSound() {
 
 // Helpers for themes
 function mirrored(values) { return values.slice().reverse().concat(values.slice(1)); }
-function bands(values, count) { // average neighbouring bands down to `count`
+function bands(values, count) { // average neighbouring bands down to `count`, or spread them up to it
+  if (count > values.length) { // more bars than bands: in between two bands, not empty bars
+    const last = values.length - 1;
+    return Array.from({ length: count }, (_, i) => {
+      const f = (i * last) / Math.max(1, count - 1), j = Math.min(Math.floor(f), last - 1), t = f - j;
+      return values[j] * (1 - t) + values[j + 1] * t;
+    });
+  }
   const out = [], step = values.length / count;
   for (let i = 0; i < count; i++) {
     let s = 0, k = 0;

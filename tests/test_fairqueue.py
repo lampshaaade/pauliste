@@ -71,3 +71,32 @@ def test_take_counts_as_played():
     assert q.take("a0").id == "a0" and q.played_count("A") == 1
     assert q.take("zz") is None
     assert [i.id for i in q.ordered()] == ["b2", "a1"]
+
+
+def test_pinned_item_stays_first():
+    # The track already loaded for the next turn keeps its place: a newcomer goes second at best.
+    q = FairQueue()
+    q.add(item("a1", "A"))
+    q.take("a1")
+    q.add(item("a2", "A"))
+    q.pin("a2")
+    q.add(item("b1", "B"))  # B has played nothing: would go before a2
+    assert ids(q) == ["a2", "b1"]
+
+
+def test_pin_ends_when_the_item_leaves():
+    q = FairQueue()
+    q.add(item("a1", "A"))
+    q.take("a1")
+    q.add(item("a2", "A"))
+    q.pin("a2")
+    q.remove("a2")
+    q.add(item("a3", "A"))
+    q.add(item("b1", "B"))
+    assert ids(q) == ["b1", "a3"] and q.pinned is None
+
+
+def test_pinning_an_unknown_item_does_nothing():
+    q = setup_abc()
+    q.pin("zz")
+    assert q.pinned is None and ids(q)[0] == "a1"

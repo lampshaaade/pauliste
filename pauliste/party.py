@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
+from .art import art_url
 from .fairqueue import FairQueue
 from .links import parse_link
 from .match import same_song
@@ -75,6 +76,7 @@ class Party:
         self.closed = False
         self.theme = "neon"
         self.now_playing_since: float | None = None
+        self.paused_at: float | None = None  # paused by the host
         self.fallback: list[dict] = []  # [{"uri", "name", "count", "image"}], chosen by the host
         self.fallback_version = 0
         self.fade_s = FADE_DEFAULT_S  # crossfade between tracks, with two decks
@@ -256,6 +258,33 @@ class Party:
         if lost:
             self.alert("Aucun lecteur connecté — musique en pause")
 
+    def align_elapsed(self, elapsed_s: float, tolerance_s: float = 1.0) -> None:
+        """Where the player really is in the track: a slow start (YouTube can take 10 s) must not
+        push the screen's timer ahead of the sound. Small differences are left alone."""
+        if self.now_playing_since is None:
+            return
+        if abs((self.clock() - self.now_playing_since) - elapsed_s) > tolerance_s:
+            self.now_playing_since = self.clock() - elapsed_s
+            self._changed()
+
+    def set_elapsed(self, seconds: float) -> None:
+        """The host moved within the track."""
+        if self.now_playing_since is not None:
+            self.now_playing_since = (self.paused_at if self.paused_at is not None else self.clock()) - seconds
+            self._changed()
+
+    def set_paused(self, paused: bool) -> None:
+        """Paused by the host. On resume the pause is taken out of the elapsed time."""
+        if paused and self.paused_at is None:
+            self.paused_at = self.clock()
+        elif not paused and self.paused_at is not None:
+            if self.now_playing_since is not None:
+                self.now_playing_since += self.clock() - self.paused_at
+            self.paused_at = None
+        else:
+            return
+        self._changed()
+
     def shift_now_playing(self, seconds: float) -> None:
         """The track was paused that long: its elapsed time must not count it."""
         if self.now_playing_since is not None:
@@ -270,7 +299,7 @@ class Party:
             "id": item.id,
             "title": t.title,
             "artist": t.artist,
-            "image": t.image,
+            "image": art_url(t),
             "source": t.source,
             "duration_ms": t.duration_ms,
             "guest_name": g.name if g else None,
@@ -283,6 +312,7 @@ class Party:
             "closed": self.closed,
             "theme": self.theme,
             "now_playing_since": self.now_playing_since,
+            "paused_at": self.paused_at,
             "server_time": self.clock(),
         }
 

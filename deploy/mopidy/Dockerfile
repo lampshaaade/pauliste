@@ -22,12 +22,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed --no-deps "certifi>=2026.10.19" \
     && pip3 install --no-cache-dir --break-system-packages \
         "Mopidy-YouTube==4.0.4" "Mopidy-Subidy==1.1.0" "yt-dlp[default]==2026.12.12" ytmusicapi
+COPY patch_subidy.py /tmp/patch_subidy.py
+RUN python3 /tmp/patch_subidy.py "$(python3 -c 'import mopidy_subidy.subsonic_api as m; print(m.__file__)')" \
+    && rm /tmp/patch_subidy.py
+COPY patch_spotify.py /tmp/patch_spotify.py
+RUN python3 /tmp/patch_spotify.py "$(python3 -c 'import mopidy_spotify.web as m; print(m.__file__)')" \
+    && rm /tmp/patch_spotify.py
 RUN python3 -c "import mopidy_spotify.backend, mopidy_youtube.backend, mopidy_youtube.apis.youtube_music, mopidy_subidy.backend" \
+    && python3 -c "from mopidy_subidy.subsonic_api import SubsonicApi as S; S.raw_song_to_track(None, {'id': '1', 'title': 't'})" \
     && gst-inspect-1.0 spotifyaudiosrc > /dev/null && gst-inspect-1.0 tcpserversink > /dev/null
 COPY mopidy.conf.template /etc/mopidy/mopidy.conf.template
 COPY entrypoint.sh /entrypoint.sh
+COPY cache_trim.py logwatch.py /usr/local/bin/
 RUN chmod +x /entrypoint.sh && useradd -m -G audio player \
-    && mkdir -p /var/lib/mopidy/data /var/lib/mopidy/cache && chown -R player /var/lib/mopidy
+    && mkdir -p /var/lib/mopidy/data /var/lib/mopidy/cache /var/lib/pauliste-status \
+    && chown -R player /var/lib/mopidy /var/lib/pauliste-status
 USER player
 EXPOSE 6680 5555 5556
 ENTRYPOINT ["/entrypoint.sh"]

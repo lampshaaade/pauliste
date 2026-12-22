@@ -123,3 +123,17 @@ test("the drift correction leaves the sound clean", () => {
   assert.ok(b.seconds < 1.9, "moves towards the target");
   assert.ok(worst < 1.02 * (16000 / 32768) * 2 * Math.PI * 440 / RATE, `jump of ${worst}`);
 });
+
+test("bandsFromDb: narrow low bands follow the curve instead of repeating one bin", () => {
+  // 128 bands: below ~200 Hz several bands share one FFT bin. They used to copy it, which
+  // drew the bass as flat steps; between two bins they now take the value in between.
+  const hz = RATE / 2 / 2048, db = new Float32Array(2048);
+  for (let i = 0; i < db.length; i++) db[i] = -60 + Math.min(60, (i * hz) / 4); // rises 1 dB every 4 Hz
+  const bands = bandsFromDb(db, RATE, 128);
+  const low = bands.slice(0, 20);
+  for (let i = 1; i < low.length; i++) assert.ok(low[i] > low[i - 1], `band ${i} repeats band ${i - 1}`);
+});
+
+test("bandsFromDb: the band count is the caller's", () => {
+  assert.equal(bandsFromDb(new Float32Array(2048).fill(-30), RATE, 120).length, 120);
+});

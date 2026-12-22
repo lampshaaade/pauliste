@@ -17,7 +17,26 @@ case "$AUDIO_OUTPUT" in
   *) echo "AUDIO_OUTPUT doit valoir browser ou alsa, pas « $AUDIO_OUTPUT »" >&2; exit 1 ;;
 esac
 AUDIO_PIPELINE="tee name=t ! queue ! $MAIN t. ! $SPECTRUM"
-export MOPIDY_DIR AUDIO_PIPELINE SPOTIFY_ENABLED SUBSONIC_ENABLED
+# Optional YouTube account: cookies exported from a browser, against "confirm you're not a bot".
+# Each deck takes its own copy, since yt-dlp rewrites the file while it works.
+: "${YOUTUBE_COOKIES:=/etc/pauliste/youtube/cookies.txt}"
+YOUTUBE_COOKIEFILE=
+if [ -f "$YOUTUBE_COOKIES" ]; then
+  if cp "$YOUTUBE_COOKIES" "$MOPIDY_DIR/youtube-cookies.txt" 2>/dev/null; then
+    YOUTUBE_COOKIEFILE="$MOPIDY_DIR/youtube-cookies.txt"
+    echo "YouTube : compte YouTube utilisé ($YOUTUBE_COOKIES)" >&2
+  else
+    echo "YouTube : $YOUTUBE_COOKIES illisible (droits du fichier ?), lecture sans compte" >&2
+  fi
+fi
+export MOPIDY_DIR AUDIO_PIPELINE SPOTIFY_ENABLED SUBSONIC_ENABLED YOUTUBE_COOKIEFILE
 
 envsubst < "$MOPIDY_TEMPLATE" > "$MOPIDY_DIR/mopidy.conf"
-exec mopidy --config "$MOPIDY_DIR/mopidy.conf"
+
+# YouTube cache capped (MB per deck, 0 = no cap): the tracks downloaded longest ago go first.
+: "${YOUTUBE_CACHE_MB:=250}"
+if [ "$YOUTUBE_CACHE_MB" != 0 ]; then
+  ( while :; do python3 /usr/local/bin/cache_trim.py "$MOPIDY_DIR/cache/youtube" "$YOUTUBE_CACHE_MB" || true; sleep 600; done ) >&2 &
+fi
+# Mopidy runs under a watch that tells Pauliste about expired YouTube cookies.
+exec python3 "${LOGWATCH:-/usr/local/bin/logwatch.py}" mopidy --config "$MOPIDY_DIR/mopidy.conf"

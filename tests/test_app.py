@@ -2,11 +2,12 @@ import asyncio
 
 import httpx
 import pytest
+import respx
 
 from pauliste.app import client_ip, create_app, sse_events
 from pauliste.config import Settings
 from pauliste.fairqueue import FairQueue
-from pauliste.models import Track
+from pauliste.models import QueueItem, Track
 from pauliste.party import Party
 from pauliste.player import Player
 from pauliste.resolve import Resolver
@@ -464,3 +465,74 @@ def test_public_url_defaults_to_localhost():
     s = Settings.from_env({"HOST_PIN": "1", "PARTY_CODE": "x", "COOKIE_SECRET": "s"})
     assert s.public_url == "http://localhost:8000"
     assert Settings(host_pin="1", party_code="x", cookie_secret="s").public_url == "http://localhost:8000"
+
+
+async def test_search_route_can_ask_one_source(env):
+    client, party, fake, _ = env
+    asked = []
+    orig = fake.search
+
+    async def spy(query, uris):
+        asked.append(uris)
+        return await orig(query, uris)
+
+    fake.search = spy
+    await joined(client)
+    assert (await client.get("/api/search", params={"q": "song", "source": "youtube"})).status_code == 200
+    assert asked == [["youtube:"]]
+    assert (await client.get("/api/search", params={"q": "song", "source": "deezer"})).status_code == 400
+    fake.down = True
+    r = await client.get("/api/search", params={"q": "song", "source": "spotify"})
+    assert r.status_code == 503 and r.json()["error"] == "source_down"
+
+
+async def test_host_pause_route(env):
+    client, *_ = env
+    await host(client)
+    r = await client.post("/api/host/pause", json={"paused": True})
+    assert r.status_code == 200 and "ok" in r.json()
+    assert "paused_at" in (await client.get("/api/host/state")).json()
+
+
+async def test_host_seek_route(env):
+    client, *_ = env
+    await host(client)
+    r = await client.post("/api/host/seek", json={"item_id": "x", "position_ms": 1000})
+    assert r.status_code == 200 and r.json() == {"ok": False}
+    assert (await client.post("/api/host/seek", json={"item_id": "x", "position_ms": "a"})).status_code == 400
+
+
+@respx.mock
+async def test_art_route_finds_a_cover_for_a_track_without_one(env):
+    client, party, fake, _ = env
+    await enter(client)
+    respx.get("https://api.deezer.com/search").mock(
+        return_value=httpx.Response(200, json={"data": [{"album": {"cover_big": "https://cdn/x.jpg"}}]}))
+    r = await client.get("/api/art", params={"uri": "subidy:song:1", "artist": "A", "title": "T"})
+    assert r.status_code == 302 and r.headers["location"] == "https://cdn/x.jpg"
+    respx.get("https://api.deezer.com/search").mock(return_value=httpx.Response(200, json={"data": []}))
+    r = await client.get("/api/art", params={"uri": "subidy:song:2", "artist": "B", "title": "U"})
+    assert r.status_code == 404
+
+
+async def test_tracks_without_an_image_point_to_the_art_route(env):
+    client, party, fake, _ = env
+    item = QueueItem("x", Track("subidy:song:9", "One More Time", "Daft Punk", "subsonic", 1000), None, 0)
+    party.set_now_playing(item)
+    await enter(client)
+    img = (await client.get("/api/state")).json()["now_playing"]["image"]
+    assert img.startswith("/api/art?") and "subidy%3Asong%3A9" in img
+
+
+async def test_host_state_lists_source_warnings(env):
+    client, party, fake, app = env
+    await host(client)
+    assert (await client.get("/api/host/state")).json()["health"] == []
+    app.state.health._problems = {"youtube_cookies": 1.0}
+    [w] = (await client.get("/api/host/state")).json()["health"]
+    assert w["id"] == "youtube_cookies"
+
+
+def test_status_dir_setting():
+    assert Settings.from_env({"HOST_PIN": "1", "COOKIE_SECRET": "s", "PARTY_CODE": "p"}).status_dir == "/var/lib/pauliste-status"
+    assert Settings.from_env({"HOST_PIN": "1", "COOKIE_SECRET": "s", "PARTY_CODE": "p", "STATUS_DIR": "/x"}).status_dir == "/x"

@@ -22,6 +22,8 @@ client_secret = ${SPOTIFY_CLIENT_SECRET}
 [youtube]
 enabled = true
 musicapi_enabled = true
+# Optional YouTube account (cookies.txt), set by entrypoint.sh
+musicapi_cookiefile = ${YOUTUBE_COOKIEFILE}
 playlist_max_videos = 200
 
 [subidy]

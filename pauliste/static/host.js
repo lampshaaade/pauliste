@@ -40,6 +40,69 @@ function showLogin() {
   $("panel").classList.add("hidden");
 }
 
+// Two decks: is the next track loaded, so that "Passer" fades into it?
+function renderNextReady(s) {
+  const el = $("next-ready"), n = s.next_ready;
+  el.classList.toggle("hidden", !s.decks || !s.now_playing);
+  if (!s.decks || !s.now_playing) return;
+  let state, text;
+  if (!n) { state = "none"; text = "Aucun titre suivant pour l'instant : Passer coupera"; }
+  else if (n.fading) { state = "wait"; text = "Fondu en cours"; }
+  else if (n.ready) { state = "ok"; text = `Suivant prêt : ${n.title}, Passer fera un fondu`; }
+  else { state = "wait"; text = `Suivant en chargement : ${n.title}, Passer couperait`; }
+  el.dataset.state = state;
+  el.textContent = text;
+}
+
+// The latest alerts only; "Voir plus" shows ten more at a time.
+const ALERTS_SHOWN = 5;
+let alertsShown = ALERTS_SHOWN, lastAlerts = [];
+function renderAlerts(alerts) {
+  lastAlerts = alerts;
+  const all = alerts.slice().reverse(), rest = all.length - alertsShown;
+  $("alerts").innerHTML = all.slice(0, alertsShown).map((a) => `<li>${esc(a)}</li>`).join("");
+  $("alerts-empty").classList.toggle("hidden", all.length > 0);
+  const more = $("alerts-more");
+  more.classList.toggle("hidden", rest <= 0 && alertsShown <= ALERTS_SHOWN);
+  more.textContent = rest > 0 ? `Voir plus (${rest})` : "Voir moins";
+}
+$("alerts-more").addEventListener("click", () => {
+  alertsShown = alertsShown < lastAlerts.length ? alertsShown + 10 : ALERTS_SHOWN;
+  renderAlerts(lastAlerts);
+});
+
+function mmss(s) {
+  s = Math.max(0, Math.floor(s));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+// Where the heard track is, in seconds: the server's clock, minus what the laptop still holds.
+let clockOffset = 0, seeking = false;
+function heardElapsed() {
+  const s = state, t = s && s.now_playing;
+  if (!t || !heard || heard.id !== t.id || s.now_playing_since == null) return null;
+  if (s.paused_at != null) return s.paused_at - s.now_playing_since;
+  const delay = s.player && s.player.connected ? s.player.delay_s : 0;
+  return Date.now() / 1000 + clockOffset - s.now_playing_since - delay;
+}
+
+function renderProgress() {
+  const t = heard, pos = heardElapsed(), dur = t && t.duration_ms ? t.duration_ms / 1000 : 0;
+  $("seek-row").classList.toggle("hidden", pos == null || !dur);
+  if (pos == null || !dur) return;
+  const p = Math.min(pos, dur);
+  if (!seeking) $("seek").value = Math.round((1000 * p) / dur);
+  $("t-pos").textContent = mmss(seeking ? (Number($("seek").value) / 1000) * dur : p);
+  $("t-dur").textContent = mmss(dur);
+}
+
+function renderPause() {
+  const paused = state && state.paused_at != null;
+  $("pause").querySelector("use").setAttribute("href", paused ? "#i-play" : "#i-pause");
+  $("pause").querySelector("span").textContent = paused ? "Reprendre" : "Pause";
+  $("pause").disabled = !(state && state.now_playing);
+}
+
 function minutes(s) { return s == null ? "max" : `${Math.max(1, Math.ceil(s / 60))} min`; }
 
 function renderNow() {
@@ -53,6 +116,7 @@ function renderNow() {
 
 function render(s) {
   state = s;
+  if (s.server_time) clockOffset = s.server_time - Date.now() / 1000;
   $("login").classList.add("hidden");
   $("panel").classList.remove("hidden");
   $("mopidy").className = "dot" + (s.mopidy_ok ? "" : " off");
@@ -72,6 +136,8 @@ function render(s) {
     heardNext = undefined;
   }
   renderNow();
+  renderProgress();
+  renderPause();
 
   const p = s.player; // null: Mopidy plays on its own sound card
   $("laptop-off").classList.toggle("hidden", !p || p.connected);
@@ -120,8 +186,11 @@ function render(s) {
     </tr>`).join("");
   $("fallback-empty").classList.toggle("hidden", fb.length > 0);
 
-  $("alerts").innerHTML = s.alerts.slice().reverse().map((a) => `<li>${esc(a)}</li>`).join("");
-  $("alerts-empty").classList.toggle("hidden", s.alerts.length > 0);
+  renderAlerts(s.alerts);
+  renderNextReady(s);
+  // Sources in trouble (gonic down, YouTube cookies expired): shown while it lasts.
+  $("health").innerHTML = (s.health || []).map((w) =>
+    `<p class="banner err inline"><span>${esc(w.text)}<span class="since">depuis ${esc(new Date(w.since * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }))}</span></span></p>`).join("");
 
   const sel = $("theme");
   if (sel.options.length !== s.themes.length) {
@@ -181,6 +250,22 @@ $("skip").addEventListener("click", async () => {
   const { status, data } = await api("/api/host/skip", heard ? { item_id: heard.id } : {});
   if (status === 200) banner(data.skipped === false ? "Ce titre se terminait déjà : rien n'a été passé." : "Titre passé", data.skipped !== false);
   else if (status !== 401) banner(data.error || "Erreur", false);
+});
+$("pause").addEventListener("click", async () => {
+  const pausing = state.paused_at == null;
+  const { status, data } = await api("/api/host/pause", { paused: pausing });
+  if (status === 200 && !data.ok) banner(pausing ? "Rien à mettre en pause" : "Reprise impossible", false);
+  else if (status !== 200 && status !== 401) banner(data.error || "Erreur", false);
+});
+$("seek").addEventListener("input", () => { seeking = true; renderProgress(); });
+$("seek").addEventListener("change", async (e) => {
+  const t = heard;
+  seeking = false;
+  if (!t || !t.duration_ms) return;
+  const position_ms = Math.round((Number(e.target.value) / 1000) * t.duration_ms);
+  const { status, data } = await api("/api/host/seek", { item_id: t.id, position_ms });
+  if (status === 200 && !data.ok) banner("Impossible maintenant : un fondu est en cours ou le titre a changé.", false);
+  refresh();
 });
 $("closed").addEventListener("click", () => {
   const closing = !state.closed;
@@ -246,4 +331,5 @@ function listen() {
 }
 
 refresh().then(() => { if (state) { listen(); loadPlaylists(); } });
-setInterval(refresh, 10000);
+setInterval(refresh, 4000); // also shows when the next track is ready
+setInterval(renderProgress, 500);

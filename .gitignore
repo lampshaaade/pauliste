@@ -6,3 +6,7 @@ data/
 .env
 .superpowers/
 .pytest_cache/
+
+# YouTube account cookies (never in git)
+youtube/
+cookies.txt

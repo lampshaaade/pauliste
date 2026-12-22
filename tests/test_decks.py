@@ -87,15 +87,14 @@ async def test_first_track_on_deck_a(env):
     assert e.party.now_playing.track == T[0]
 
 
-async def test_next_prepared_paused_45s_before_the_end(env):
+async def test_next_prepared_paused_as_soon_as_the_track_plays(env):
+    # Ready from the start, not 45 s before the end: a skip mid-track then fades instead of
+    # cutting and waiting for YouTube.
     e = env
     await e.add(T[0], T[1])
     await e.start()
-    await e.tick(e.a, 50000)
-    assert e.b.played == []
-    await e.tick(e.a, 56000)
     assert e.b.played == [T[1].uri]
-    await e.tick(e.a, 56250)
+    await e.tick(e.a, 1000)
     assert e.b.state_value == "paused" and e.b.position == 0
     assert [i.track for i in e.party.queue.ordered()] == [T[1]]
     assert e.party.now_playing.track == T[0]
@@ -220,12 +219,33 @@ async def test_decks_alternate(env):
 
 
 # ---- skip, absence, failures --------------------------------------------
-async def test_skip_crossfades_one_second_to_the_ready_track(env):
+async def test_skip_crossfades_to_the_ready_track(env):
     e = env
     await prepared(e)
     assert await e.player.skip(e.party.now_playing.id) is True
-    assert e.fades() == [("fade", 1, 1.0)] and e.laptop["flushes"] == 1
+    assert e.fades() == [("fade", 1, 3.0)]  # the 6 s setting, capped at 3
+    # A classic crossfade: the laptop keeps what it holds, so the current track fades out from
+    # where it is heard instead of stopping dead before the fade.
+    assert e.laptop["flushes"] == 0
     assert e.party.now_playing.track == T[1] and e.b.state_value == "playing"
+
+
+@pytest.mark.parametrize(("setting", "fade"), [(2, 2.0), (0, 0.0)])
+async def test_skip_fade_follows_a_shorter_setting(env, setting, fade):
+    e = env
+    e.party.set_fade(setting)
+    await prepared(e)
+    await e.player.skip()
+    assert e.fades() == [("fade", 1, fade)]
+
+
+async def test_skip_mid_track_fades_too(env):
+    e = env
+    await e.add(T[0], T[1])
+    await e.start()
+    await e.tick(e.a, 20000)  # early in the track: the next one is ready all the same
+    await e.player.skip()
+    assert e.fades() == [("fade", 1, 3.0)] and e.party.now_playing.track == T[1]
 
 
 async def test_skip_without_a_ready_track_plays_next_directly(env):
@@ -294,6 +314,7 @@ async def test_live_track_stall_is_refunded(env):
     await e.add(T[0])
     await e.add(T[1], who="b")
     await e.start()
+    await e.tick(e.a, 4000)  # it played a little, then stopped moving
     e.clock.t += 10
     await e.tick()
     assert e.party.now_playing.track == T[1]
@@ -307,9 +328,9 @@ async def test_unplayable_prepared_track_is_refunded_and_replaced(env):
     await e.add(T[2], who="c")
     e.b.unplayable = {T[1].uri}
     await prepared_more(e)
-    e.clock.t += 8
+    e.clock.t += 30
     await e.tick(e.a, 57000)  # loaded once more, in case Mopidy B had restarted
-    e.clock.t += 8
+    e.clock.t += 30
     await e.tick(e.a, 57250)
     await e.tick(e.a, 57500)
     await e.tick(e.a, 57750)
@@ -340,7 +361,7 @@ async def test_deck_a_down_moves_the_track_to_b(env):
     await e.start()
     e.a.down = True
     await e.tick()
-    assert e.b.played == [T[0].uri] and e.party.now_playing.track == T[0]
+    assert e.b.played[-1] == T[0].uri and e.party.now_playing.track == T[0]  # B drops T2, plays T1
     assert e.party.alerts == ["Platine 1 injoignable : pas de fondu enchaîné ; recherche et playlists passent "
                               "par l'autre platine"] and e.party.mopidy_ok
 
@@ -412,7 +433,7 @@ async def test_lookup_error_on_deck_a_does_not_blame_deck_b(env):
 async def test_deck_a_down_fallback_still_plays_from_b(env):
     e = env
     e.party.add_fallback("subidy:playlist:fb", "FB", 1)
-    e.b.playlists = dict(e.a.playlists)  # both decks share one configuration
+    e.b.playlists = dict(e.a.playlists)  # a Subsonic playlist: deck B knows it too
     await e.add(T[0])
     await e.start()
     e.a.down = True
@@ -430,8 +451,7 @@ async def test_absence_pauses_a_track_still_loading_on_the_idle_deck(env):
     e = env
     await e.add(T[0])
     await e.add(T[1], who="b")
-    await e.start()
-    await e.tick(e.a, 56000)  # T2 loading on B, not paused yet
+    await e.start()  # T2 loading on B from the start, not paused yet
     assert e.b.state_value == "playing"
     e.laptop["on"] = False
     await e.tick()
@@ -452,9 +472,158 @@ async def test_idle_deck_stopped_before_ready_is_loaded_again(env):
     await e.start()
     await e.tick(e.a, 56000)
     e.b.state_value, e.b.current = "stopped", None  # Mopidy B restarted while loading
-    e.clock.t += 9
+    e.clock.t += 31
     await e.tick(e.a, 56250)
     await e.tick(e.a, 56500)
     await e.tick(e.a, 56750)
     assert e.b.played == [T[1].uri, T[1].uri] and e.b.state_value == "paused"
     assert e.party.alerts == [] and e.party.tokens.balance(e.party.guest("b").id) == 2
+
+
+async def test_screen_clock_waits_for_a_slow_youtube_start(env):
+    # YouTube can make a start take 10 s: the screen's timer must not run through that silence.
+    e = env
+    await e.add(T[0])
+    await e.tick()
+    e.clock.t += 10  # nothing heard yet
+    await e.tick(e.a, 500)
+    assert e.clock.t - e.party.now_playing_since == pytest.approx(0.5)
+    since = e.party.now_playing_since
+    await e.tick(e.a, 900)  # in step: left alone, no needless screen update
+    assert e.party.now_playing_since == since
+
+
+async def test_library_lookups_go_to_deck_a_even_when_b_is_live(env):
+    # Deck B has no Spotify (one Spotify session is enough): its library sees Spotify playlists as
+    # empty and Spotify tracks as unknown. When B was playing, the fallback playlist looked empty.
+    e = env
+    e.party.add_fallback("subidy:playlist:fb", "FB", 1)  # only deck A knows it, like Spotify playlists
+    del e.b.library[FB.uri]  # nor its tracks
+    e.player.live = 1
+    assert await e.player.library.expand("subidy:playlist:fb") == [FB.uri]
+    assert await e.player.library.lookup(FB.uri) == FB
+    assert e.b.lookups == []
+    e.a.down = True  # deck A unreachable: B is better than nothing (Subsonic, YouTube)
+    assert await e.player.library.lookup(T[0].uri) == T[0]
+
+
+async def test_slow_youtube_start_is_waited_for(env):
+    # YouTube can take 15 s or more before the first sound (imposed wait before each download):
+    # 8 s used to declare the track unplayable and skip it.
+    e = env
+    await e.add(T[0], T[1])
+    await e.tick()
+    e.a.state_value = "stopped"  # Mopidy still fetching it
+    e.clock.t += 20
+    await e.tick()
+    assert e.party.now_playing.track == T[0] and e.party.alerts == []
+    e.a.state_value = "playing"  # "playing" but still at 0:00: starting, not stalled
+    e.clock.t += 20
+    await e.tick(e.a, 0)
+    assert e.party.now_playing.track == T[0] and e.party.alerts == []
+    await e.tick(e.a, 300)  # sound at last
+    assert e.party.now_playing.track == T[0] and e.party.alerts == []
+
+
+async def test_a_track_that_never_starts_is_still_skipped(env):
+    e = env
+    await e.add(T[0], T[1])
+    await e.tick()
+    e.a.state_value = "stopped"
+    e.clock.t += 31
+    await e.tick()
+    assert e.party.now_playing.track == T[1] and e.party.alerts
+
+
+async def test_host_pause_and_resume(env):
+    e = env
+    await prepared(e)
+    since = e.party.now_playing_since
+    assert await e.player.pause() is True
+    assert e.a.state_value == "paused" and e.party.paused_at is not None
+    e.clock.t += 120
+    for _ in range(4):
+        await e.tick()  # no stall, no skip while paused
+    assert e.party.now_playing.track == T[0] and e.party.alerts == [] and e.a.state_value == "paused"
+    assert await e.player.resume() is True
+    assert e.a.state_value == "playing" and e.party.paused_at is None
+    assert e.party.now_playing_since == pytest.approx(since + 120 + 1.0)  # the pause does not count
+    await e.tick(e.a, 56500)
+    assert e.party.now_playing.track == T[0] and e.party.alerts == []
+
+
+async def test_skip_while_paused_plays_the_next_track(env):
+    e = env
+    await prepared(e)
+    await e.player.pause()
+    await e.player.skip()
+    assert e.party.paused_at is None and e.party.now_playing.track == T[1] and e.b.state_value == "playing"
+
+
+async def test_pause_with_nothing_playing_does_nothing(env):
+    assert await env.player.pause() is False and env.party.paused_at is None
+
+
+async def test_host_seek_moves_the_live_deck_and_the_screen_clock(env):
+    e = env
+    await prepared(e)
+    flushes = e.laptop["flushes"]
+    assert await e.player.seek(e.party.now_playing.id, 30000) is True
+    assert e.a.position == 30000 and e.laptop["flushes"] == flushes + 1  # heard at once
+    assert e.clock.t - e.party.now_playing_since == pytest.approx(30.0)
+    await e.tick(e.a, 30000)
+    await e.tick(e.a, 30250)
+    assert e.party.now_playing.track == T[0] and e.party.alerts == []
+    assert e.b.state_value == "paused"  # the next track stays ready
+
+
+async def test_seek_is_refused_when_the_track_changed_or_during_a_fade(env):
+    e = env
+    await prepared(e)
+    assert await e.player.seek("other", 1000) is False
+    await e.tick(e.a, 94000)  # fading
+    assert await e.player.seek(e.party.now_playing.id, 1000) is False
+
+
+async def test_seek_is_kept_inside_the_track(env):
+    e = env
+    await prepared(e)
+    await e.player.seek(e.party.now_playing.id, 10**9)
+    assert e.a.position == T[0].duration_ms - 2000
+
+
+async def test_a_newcomer_never_replaces_the_prepared_track(env):
+    # Guest B's first track would normally go before A's second one, but A's is already
+    # loaded on deck B: B's track goes right after it instead, and nothing is reloaded.
+    e = env
+    await e.add(T[0], T[1])
+    await e.start()
+    assert e.b.played == [T[1].uri]
+    await e.add(T[2], who="b")
+    assert [i.track for i in e.party.queue.ordered()] == [T[1], T[2]]
+    await e.tick(e.a, 1000)
+    await e.tick(e.a, 1250)
+    assert e.b.played == [T[1].uri]  # not reloaded
+    assert [q["title"] for q in e.party.public_state()["queue"]] == [T[1].title, T[2].title]
+
+
+async def test_host_sees_whether_the_next_track_is_ready(env):
+    e = env
+    assert e.player.next_status() is None  # nothing playing
+    await e.add(T[0], T[1])
+    await e.tick()  # first track loading, second loading on B
+    await e.tick()
+    st = e.player.next_status()
+    assert st["title"] == T[1].title
+    await e.tick(e.a, 1000)
+    assert e.player.next_status() == {"id": st["id"], "title": T[1].title, "artist": T[1].artist, "ready": True, "fading": False}
+    data = (e.player.next_status())
+    assert data["ready"]
+
+
+async def test_next_status_while_loading(env):
+    e = env
+    await e.add(T[0], T[1])
+    await e.start()
+    e.player._idle_ready = False  # B still loading
+    assert e.player.next_status()["ready"] is False

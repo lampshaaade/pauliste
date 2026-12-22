@@ -3,6 +3,9 @@
 A guest's k-th pending item (k from 0, by added_at) sorts at
 (played_count(guest) + k, added_at). Newcomers therefore go before guests who
 have already been played; ties go to whoever added first.
+
+The pinned item (already loaded for the next turn) stays first whatever comes in: a newcomer
+goes second at best, and the next track never changes once it is being prepared.
 """
 
 from __future__ import annotations
@@ -16,6 +19,12 @@ class FairQueue:
     def __init__(self) -> None:
         self._items: list[QueueItem] = []
         self._played: dict[str, int] = {}
+        self.pinned: str | None = None
+
+    def pin(self, item_id: str) -> None:
+        """Keep this item first until it leaves the queue (ignored if it is not queued)."""
+        if any(it.id == item_id for it in self._items):
+            self.pinned = item_id
 
     def add(self, item: QueueItem) -> None:
         self._items.append(item)
@@ -23,6 +32,8 @@ class FairQueue:
     def remove(self, item_id: str) -> QueueItem | None:
         for i, it in enumerate(self._items):
             if it.id == item_id:
+                if item_id == self.pinned:
+                    self.pinned = None
                 return self._items.pop(i)
         return None
 
@@ -33,7 +44,7 @@ class FairQueue:
             k = per_guest.get(it.guest_id, 0)
             per_guest[it.guest_id] = k + 1
             keyed.append(((self.played_count(it.guest_id) + k, it.added_at), it))
-        keyed.sort(key=lambda kv: kv[0])
+        keyed.sort(key=lambda kv: (kv[1].id != self.pinned, kv[0]))
         return [it for _, it in keyed]
 
     def pop_next(self) -> QueueItem | None:
