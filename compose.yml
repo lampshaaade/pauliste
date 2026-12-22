@@ -2,7 +2,8 @@
 #
 #   cp deploy/pauliste.env.example pauliste.env   # puis le remplir
 #   cp deploy/mopidy.env.example mopidy.env       # facultatif : Spotify, Subsonic
-#   docker compose up -d --build
+#   docker compose pull && docker compose up -d    # aussi pour mettre à jour
+#   docker compose up -d --build                  # ou : construire les images ici (ARM, code modifié)
 #
 # Langue de l'interface / interface language : UI_LANG plus bas (fr, en).
 #
@@ -12,7 +13,7 @@ name: pauliste
 services:
   mopidy:
     build: deploy/mopidy
-    image: pauliste-mopidy
+    image: ghcr.io/lampshaaade/pauliste-mopidy:latest
     restart: unless-stopped
     env_file:
       - path: mopidy.env
@@ -31,7 +32,7 @@ services:
   # (retirer ce service et les deux variables *_B plus bas).
   mopidy-b:
     build: deploy/mopidy
-    image: pauliste-mopidy
+    image: ghcr.io/lampshaaade/pauliste-mopidy:latest
     restart: unless-stopped
     env_file:
       - path: mopidy.env
@@ -51,7 +52,7 @@ services:
     build:
       context: .
       dockerfile: deploy/pauliste.Dockerfile
-    image: pauliste-app
+    image: ghcr.io/lampshaaade/pauliste-app:latest
     restart: unless-stopped
     env_file: pauliste.env
     environment:

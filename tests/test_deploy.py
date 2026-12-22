@@ -324,3 +324,11 @@ def test_logwatch_reads_why_youtube_refuses_a_video(tmp_path, line, found):
     w = _watch().Watch(tmp_path / "a.json", clock=lambda: 7.0)
     w.line(line)
     assert json.loads((tmp_path / "a.json").read_text()).get("refused") == ({found[0]: [found[1], 7.0]} if found else None)
+
+
+def test_compose_pulls_the_images_the_workflow_publishes():
+    compose = (ROOT / "compose.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "images.yml").read_text(encoding="utf-8")
+    for name in ("pauliste-app", "pauliste-mopidy"):
+        assert f"image: ghcr.io/lampshaaade/{name}:latest" in compose
+        assert f"- image: {name}\n" in workflow

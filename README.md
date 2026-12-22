@@ -89,8 +89,12 @@ Fill in at least these in `pauliste.env`:
 In `compose.yml`, set `UI_LANG: en` for the pages in English. Then:
 
 ```bash
-docker compose up -d --build
+docker compose pull && docker compose up -d
 ```
+
+**To update**, run the same line again. When the release changes `compose.yml`, run `git pull` first.
+The images are built for x86-64 (amd64). On ARM, or to run modified code, build them yourself:
+`docker compose up -d --build`.
 
 The app listens on `http://127.0.0.1:8000`. Point your reverse proxy at it. With Caddy, which gets the certificate
 on its own:

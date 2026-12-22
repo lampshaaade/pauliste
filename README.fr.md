@@ -91,8 +91,12 @@ Dans `pauliste.env`, remplir au minimum :
 Puis :
 
 ```bash
-docker compose up -d --build
+docker compose pull && docker compose up -d
 ```
+
+**Pour mettre à jour**, relancez la même ligne. Si la version modifie `compose.yml`, faites d'abord `git pull`.
+Les images sont construites pour x86-64 (amd64). Sur ARM, ou pour lancer un code modifié, construisez-les
+vous-même : `docker compose up -d --build`.
 
 L'app écoute sur `http://127.0.0.1:8000`. Faites pointer votre reverse proxy dessus. Avec Caddy, qui obtient le
 certificat tout seul :
