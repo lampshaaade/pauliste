@@ -233,6 +233,7 @@ function render(s) {
   $("closed").textContent = s.closed ? tr("Rouvrir") : tr("Fermer la soirée");
   $("closed").classList.toggle("danger", !s.closed);
   $("closed-state").textContent = s.closed ? tr("fermé : plus personne n'ajoute") : tr("ouvert");
+  renderPublish();
 }
 
 async function refresh() {
@@ -433,6 +434,7 @@ function renderHistory() {
       <td><span class="item"><span class="t">${esc(t.title)}</span><span class="a">${esc(t.artist)} · ${esc(t.guest_name || t.playlist || tr("Playlist de secours"))}</span></span></td>
       <td class="end small muted num">${t.likes ? `${trn(t.likes, "{n} like", "{n} likes")} · ` : ""}${esc(new Date(t.played_at * 1000).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" }))}</td>
     </tr>`).join("");
+  renderPublish();
   const rest = h.tracks.length - hShown;
   $("h-more").classList.toggle("hidden", rest <= 0 && hShown <= H_SHOWN);
   $("h-more").textContent = rest > 0 ? tr("Voir plus ({n})", { n: rest }) : tr("Voir moins");
@@ -462,6 +464,68 @@ $("h-playlist").addEventListener("click", async () => {
   if (d.missing.length) notes.push(tr("Introuvable sur YouTube : {list}.", { list: d.missing.map((m) => `${m.artist} – ${m.title}`).join(", ") }));
   $("h-note").textContent = notes.join(" ");
   $("h-note").classList.toggle("hidden", !notes.length);
+});
+
+// ---- the evening as a playlist on a Gerbeur site ------------------------------
+const P_LABELS = { guests: tr("Titres ajoutés par les invités"), all: tr("Toute la soirée"), likes: tr("Titres likés") };
+const P_ERRORS = {
+  signed_out: tr("Le site refuse l'accès : vérifie GERBEUR_MCP_URL."),
+  network: tr("Le site ne répond pas. Relance : la publication reprend où elle en était."),
+  refused: tr("Le site a refusé la publication. Relance plus tard : elle reprend où elle en était."),
+};
+let pTimer = null, pDrawn = "";
+function renderPublish() {
+  const p = hist && hist.publish;
+  $("publish").classList.toggle("hidden", !p);
+  if (!p || !state) return;
+  const open = p.last && !state.closed, job = p.job;
+  if (p.busy && !pTimer) pTimer = setTimeout(pollPublish, 1500);
+  const drawn = JSON.stringify([p, open, hist.evening]);
+  if (drawn === pDrawn) return; // the page refreshes often: keep the buttons under the finger
+  pDrawn = drawn;
+  $("p-title").textContent = tr("Publier sur {site}", { site: p.site });
+  $("p-open").classList.toggle("hidden", !open);
+  $("p-choices").innerHTML = p.choices.map((c) => {
+    const mine = job && job.running && job.what === c.what;
+    const label = !mine ? (c.url ? tr("Compléter") : tr("Publier"))
+      : job.total ? `${job.done} / ${job.total}` : tr("Recherche…");
+    return `<div class="switch">
+      <span>${esc(P_LABELS[c.what])} <span class="small muted">${trn(c.count, "{n} titre", "{n} titres")}</span>
+        ${c.url ? `<br><a class="small" href="${esc(c.url)}" target="_blank" rel="noopener">${esc(tr("Voir la collection"))}</a>` : ""}</span>
+      ${c.current && !mine ? `<span class="small muted">${esc(tr("Publiée"))}</span>`
+        : `<button class="secondary sm" type="button" data-publish="${c.what}" ${open || p.busy || !c.count ? "disabled" : ""}>${esc(label)}</button>`}
+    </div>`;
+  }).join("");
+  const notes = [];
+  if (job && !job.running) {
+    if (job.error) notes.push(P_ERRORS[job.error]);
+    if (job.missing.length) notes.push(tr("Pas publiés, introuvables ou refusés : {list}.", { list: job.missing.map((m) => [m.artist, m.title].filter(Boolean).join(" – ")).join(", ") }));
+  }
+  $("p-note").textContent = notes.join(" ");
+  $("p-note").classList.toggle("hidden", !notes.length);
+}
+async function pollPublish() {
+  const evening = hist.evening;
+  const { status, data } = await api("/api/host/publish?evening=" + evening).catch(() => ({ status: 0 }));
+  pTimer = null;
+  if (status === 200 && evening === hist.evening) hist.publish = data;
+  renderPublish(); // asks again while the work goes on
+}
+$("p-choices").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-publish]");
+  if (!btn) return;
+  const what = btn.dataset.publish, evening = hist.evening, p = hist.publish;
+  const n = p.choices.find((c) => c.what === what).count;
+  if (!confirm(`${P_LABELS[what]} (${trn(n, "{n} titre", "{n} titres")})\n${tr("Publier sur {site}, à ton nom et visible de tous ?", { site: p.site })}`)) return;
+  btn.disabled = true;
+  const { status, data } = await api("/api/host/publish", { evening, what, tz: TZ }).catch(() => ({ status: 0, data: {} }));
+  if (status === 200) { if (evening === hist.evening) hist.publish = data; }
+  else {
+    btn.disabled = false;
+    banner(data.error === "party_open" ? tr("Ferme la soirée pour pouvoir la publier.")
+      : data.error === "busy" ? tr("Une publication est déjà en cours.") : tr("Impossible pour l'instant, réessaie."), false);
+  }
+  renderPublish();
 });
 
 let es = null;

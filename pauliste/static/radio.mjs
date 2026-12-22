@@ -39,6 +39,7 @@ export class RadioPlayer extends LaptopPlayer {
     this.setVolume(this.volume);
     // Phones cut an audio graph when the screen locks, not a plain element: no bars of its own there.
     if (!matchMedia("(pointer: coarse)").matches) await this._graph();
+    if (this.stopped) return;
     this.audio.onplaying = () => { this.tries = 0; this.moved = performance.now(); this._set("playing"); };
     this.audio.onerror = this.audio.onended = () => this._again();
     this.audio.onpause = () => { if (!this.audio.ended && this.status === "playing") this.pause(); }; // a call, headphones unplugged

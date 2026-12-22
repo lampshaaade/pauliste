@@ -31,6 +31,9 @@ CREATE INDEX IF NOT EXISTS plays_evening ON plays (evening, played_at);
 CREATE TABLE IF NOT EXISTS likes (
   guest_id TEXT NOT NULL, play_id TEXT NOT NULL, liked_at REAL NOT NULL, PRIMARY KEY (guest_id, play_id));
 CREATE INDEX IF NOT EXISTS likes_play ON likes (play_id);
+CREATE TABLE IF NOT EXISTS publications (
+  evening INTEGER NOT NULL, what TEXT NOT NULL, playlist TEXT NOT NULL, url TEXT NOT NULL, key TEXT,
+  PRIMARY KEY (evening, what));
 """
 
 _ROW = """SELECT p.*, (SELECT COUNT(*) FROM likes l WHERE l.play_id = p.id) AS likes,
@@ -166,6 +169,18 @@ class History:
 
     def set_playlist(self, evening: int, url: str, key: str) -> None:
         self._write("UPDATE evenings SET playlist_url = ?, playlist_key = ? WHERE id = ?", url, key, evening)
+
+    # ---- published on a Gerbeur site: one playlist per evening and choice of tracks ----
+    def publication(self, evening: int, what: str) -> dict | None:
+        rows = self._read("SELECT * FROM publications WHERE evening = ? AND what = ?", evening, what)
+        return dict(rows[0]) if rows else None
+
+    def set_publication(self, evening: int, what: str, playlist: str, url: str) -> None:
+        self._write("INSERT OR REPLACE INTO publications (evening, what, playlist, url) VALUES (?, ?, ?, ?)",
+                    evening, what, playlist, url)
+
+    def set_publication_key(self, evening: int, what: str, key: str) -> None:
+        self._write("UPDATE publications SET key = ? WHERE evening = ? AND what = ?", key, evening, what)
 
 
 def _row(r: sqlite3.Row) -> dict:

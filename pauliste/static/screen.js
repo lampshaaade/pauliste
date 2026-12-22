@@ -252,6 +252,7 @@ function renderTuner(problem = "") {
   $("tuner-add").hidden = !state || state.closed || !$("tuner-add").href; // tracks can wait for the radio
   const playing = onRadio() && sound.status !== "paused";
   $("tuner-go").textContent = playing ? tr("Pause") : onRadio() ? tr("Reprendre") : tr("Écouter");
+  $("tuner-stop").hidden = !onRadio();
   $("tuner").classList.toggle("listening", onRadio());
   $("tuner-volume").hidden = !onRadio() || !volumeWorks;
   renderLive();
@@ -291,6 +292,13 @@ function offerRadio() {
   // Paused, not stopped: a phone's lock screen keeps its play button.
   const pause = () => { if (onRadio()) { sound.pause(); hideCursor(); } };
   $("tuner-go").addEventListener("click", () => (onRadio() && sound.status !== "paused" ? pause() : play()));
+  // Unlike a pause, nothing is kept: silence at once, and the next start is the live.
+  $("tuner-stop").addEventListener("click", () => {
+    stopRadio();
+    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "none";
+    renderTuner();
+    hideCursor();
+  });
   $("tuner-live").addEventListener("click", () => { if (onRadio()) sound.live(); });
   $("tuner-level").value = savedVolume();
   $("tuner-level").addEventListener("input", (e) => {
@@ -307,9 +315,10 @@ function offerRadio() {
 
 async function toggleRadio() {
   if (onRadio()) { stopRadio(); askSound("idle", !pinKnown); return; }
+  let player;
   try {
     const radio = await import("/static/radio.mjs");
-    const player = new radio.RadioPlayer({ onStatus: onSoundStatus });
+    player = new radio.RadioPlayer({ onStatus: onSoundStatus });
     if (RADIO) { volumeWorks = radio.volumeWorks(); player.setVolume(savedVolume()); }
     if (sound) sound.onStatus = () => {}; // the laptop's player, replaced by another device
     sound = player;
@@ -317,6 +326,7 @@ async function toggleRadio() {
     await player.start();
     hideCursor();
   } catch (e) {
+    if (player?.stopped) return; // stopped while it was starting
     console.error(e);
     stopRadio();
     askSound("failed", !pinKnown);

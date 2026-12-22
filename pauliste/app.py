@@ -25,6 +25,7 @@ from . import i18n
 from .art import ArtFinder, art_url
 from .exports import YouTubeMatcher, ids_key, known_ids, link_of, local_time, playlist_links, to_csv, to_text
 from .gerbeur import Gerbeur, GerbeurError
+from .gerbeur_publish import CHOICES, GerbeurAccount, Publisher, choose
 from .health import Health
 from .audio import AudioHub, Listener
 from .config import Settings
@@ -205,6 +206,8 @@ def create_app(
         yield
         for task in tasks:
             task.cancel()
+        if publisher and publisher.task:
+            publisher.task.cancel()  # run again, it goes on from there
         party.flush()  # the last grouped changes
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -521,6 +524,9 @@ def create_app(
     # ---- history, likes, exports ----------------------------------------
     matcher = YouTubeMatcher(party.history, party.resolver)
     account = YouTubeAccount(settings.youtube_cookies)
+    publisher = None
+    if settings.gerbeur_mcp_url:
+        publisher = Publisher(GerbeurAccount(settings.gerbeur_mcp_url, party.resolver.http), party.history, matcher)
     like_limit = RateLimiter(60, 60)
     playlist_limit = RateLimiter(6, 60)
     saving = asyncio.Lock()  # two taps must not create two playlists
@@ -865,8 +871,42 @@ def create_app(
         h = party.history
         evenings = h.evenings()
         chosen = evening if evening is not None else (evenings[0]["id"] if evenings else None)
-        return {"evenings": evenings, "evening": chosen, "tracks": [track_view(r) for r in h.tracks(chosen)],
-                "account": account.enabled}
+        rows = h.tracks(chosen)
+        return {"evenings": evenings, "evening": chosen, "tracks": [track_view(r) for r in rows],
+                "account": account.enabled, "publish": publish_view(chosen, rows) if publisher and rows else None}
+
+    def publish_view(evening: int, rows: list[dict]) -> dict:
+        return {**publisher.view(evening, rows), "last": evening == party.history.current_evening()}
+
+    @app.get("/api/host/publish", dependencies=[host])
+    async def host_publish_state(evening: int):
+        rows = party.history.tracks(evening)
+        if not publisher or not rows:
+            return JSONResponse({"error": "bad_export"}, status_code=404)
+        return publish_view(evening, rows)
+
+    @app.post("/api/host/publish", dependencies=[host])
+    async def host_publish(body: dict = Body(...)):
+        """That evening as a public playlist on the Gerbeur site, once it is over."""
+        what = body.get("what")
+        try:
+            evening, tz = int(body.get("evening")), int(body.get("tz") or 0)
+        except (TypeError, ValueError, OverflowError):
+            return JSONResponse({"error": "bad_export"}, status_code=400)
+        if not publisher or what not in CHOICES:
+            return JSONResponse({"error": "bad_export"}, status_code=400)
+        rows = party.history.tracks(evening)[::-1]
+        if not choose(rows, what):
+            return JSONResponse({"error": "bad_export"}, status_code=404)
+        if evening == party.history.current_evening() and not party.closed:
+            return JSONResponse({"error": "party_open"}, status_code=409)
+        when = day(rows[0]["played_at"], tz)
+        title = {"guests": tr("Pauliste, soirée du {day} : titres des invités", day=when),
+                 "all": tr("Pauliste, soirée du {day}", day=when),
+                 "likes": tr("Pauliste, soirée du {day} : titres likés", day=when)}[what]
+        if not publisher.start(evening, what, rows, title, tr("Les titres joués, dans l'ordre.")):
+            return JSONResponse({"error": "busy"}, status_code=409)
+        return publish_view(evening, rows)
 
     @app.get("/api/host/export/{evening}.{fmt}", dependencies=[host])
     async def host_export(evening: int, fmt: str, tz: int = 0):

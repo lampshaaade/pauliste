@@ -41,6 +41,7 @@ class Settings:
     audio_buffer_s: float = 1.5
     radio_url: str | None = None  # the radio page at its own address; empty = PUBLIC_URL/radio
     gerbeur_url: str | None = None  # a Gerbeur site: its public playlists can be backup playlists
+    gerbeur_mcp_url: str | None = field(default=None, repr=False)  # the host's account there, to publish: a secret
     radio_open: bool = False  # True: its address is enough to listen, without the invitation's key
     mopidy_url_b: str | None = None  # second Mopidy: crossfades between tracks
     audio_source_b: tuple[str, int] | None = None
@@ -81,6 +82,7 @@ class Settings:
             audio_buffer_s=float(e.get("AUDIO_BUFFER_S") or 1.5),
             radio_url=(e.get("RADIO_URL") or "").rstrip("/") or None,
             gerbeur_url=(e.get("GERBEUR_URL") or "").strip().rstrip("/") or None,
+            gerbeur_mcp_url=(e.get("GERBEUR_MCP_URL") or "").strip() or None,
             radio_open=e.get("RADIO_OPEN", "0") == "1",
             mopidy_url_b=(e.get("MOPIDY_URL_B") or None),
             audio_source_b=_host_port(e.get("AUDIO_SOURCE_B")),

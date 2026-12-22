@@ -29,11 +29,13 @@
       background: rgba(0, 0, 0, .75); font-size: 1.1rem; }
     #sound-open { position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 9; padding: .5rem .9rem; border: 0;
       border-radius: .7rem; background: rgba(0, 0, 0, .75); color: #fff; font-size: 1.4rem; cursor: pointer; }
-    #tuner { position: fixed; right: 2rem; bottom: 1.6rem; z-index: 9; display: flex; align-items: center; gap: 1.2rem;
-      transition: opacity .4s; }
+    #tuner { position: fixed; right: 2rem; bottom: 1.6rem; z-index: 9; display: flex; align-items: center; gap: 1.2rem; }
     #tuner button { font: 600 1.05rem/1 system-ui, sans-serif; min-height: 3.2rem; padding: 0 1.8rem; border: 0; border-radius: 1.6rem;
       background: #fff; color: #141415; cursor: pointer; }
     #tuner button.on { background: rgba(25, 25, 27, .85); color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+    #tuner #tuner-stop { flex: none; display: grid; place-items: center; width: 3.2rem; padding: 0; background: rgba(25, 25, 27, .85); color: #fff;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+    #tuner-stop svg { width: 1.4rem; height: 1.4rem; }
     #tuner a, #tuner p { margin: 0; font: 400 .95rem/1.3 system-ui, sans-serif; color: rgba(255, 255, 255, .8); text-shadow: 0 1px 4px #000; }
     #tuner a.pill { white-space: nowrap; display: flex; align-items: center; min-height: 3.2rem; padding: 0 1.4rem; border-radius: 1.6rem; color: #fff;
       font-weight: 600; text-decoration: none; background: rgba(25, 25, 27, .85); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
@@ -42,7 +44,6 @@
       background: rgba(25, 25, 27, .85); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
     #tuner-volume svg { width: 1.3rem; height: 1.3rem; flex: none; }
     #tuner-volume input { width: 7rem; min-width: 0; height: 2.4rem; margin: 0; accent-color: #fff; cursor: pointer; }
-    body.quiet #tuner { opacity: 0; }
     /* No QR code for listeners: they do not add tracks. On a phone nobody can scan its own screen. */
     body[data-radio] .join, body[data-radio] .card, body[data-radio] .empty { display: none; }
     @media (max-aspect-ratio: 1/1) {
@@ -51,11 +52,10 @@
       #tuner { left: 0; right: 0; bottom: 0; height: calc(5.6rem + env(safe-area-inset-bottom)); justify-content: center; gap: .8rem;
         padding: 0 .8rem env(safe-area-inset-bottom); background: rgba(10, 10, 12, .72); }
       #tuner button { padding: 0 1.4rem; } #tuner a.pill { padding: 0 1.1rem; }
-      body.quiet #tuner { opacity: 1; }
       #tuner.listening #tuner-m3u { display: none; }
       #tuner-volume { flex: 0 1 8.5rem; min-width: 0; padding: 0 .9rem 0 .7rem; gap: .4rem; } #tuner-volume input { width: 100%; }
       #tuner.late { gap: .5rem; } #tuner.late button, #tuner.late a.pill { padding: 0 .9rem; font-size: .95rem; }
-      #tuner.late #tuner-volume { display: none; } /* no room for both: the phone has its volume buttons */
+      #tuner.late #tuner-volume, #tuner.late #tuner-stop { display: none; } /* no room: the phone has its volume buttons, and Pause */
       .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
       [data-f="queue"] li:nth-child(n+4) { display: none; }
     }
@@ -90,6 +90,7 @@
 <button id="sound-open" type="button" title="Jouer le son sur cet appareil" aria-label="Jouer le son sur cet appareil" hidden>🔊</button>
 <div id="tuner" hidden>
   <button id="tuner-go" type="button">Écouter</button>
+  <button id="tuner-stop" type="button" title="Arrêter la radio" aria-label="Arrêter la radio" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg></button>
   <button id="tuner-live" type="button" hidden><span id="tuner-back">Revenir au direct</span> <span id="tuner-late"></span></button>
   <p id="tuner-text" role="status" hidden></p>
   <a id="tuner-add" class="pill" target="_blank" rel="noopener">Ajouter un titre</a>
