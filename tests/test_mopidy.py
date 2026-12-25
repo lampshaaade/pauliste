@@ -254,3 +254,25 @@ async def test_keep_after_current_without_a_current_track_does_nothing(client):
     respx.post(RPC).mock(side_effect=handler)
     await client.keep_after_current(["youtube:video:a"])
     assert methods == ["core.tracklist.set_single", "core.playback.get_current_tlid"]
+
+
+def test_track_from_mopidy_keeps_every_artist():
+    """Mopidy's artists are a set, in any order: the album's artist comes first, a « feat. » last."""
+    names = ["Sophie Powers", "Mimi Webb", "K/DA"]
+    for order in (names, names[::-1]):
+        t = track_from_mopidy({
+            "uri": "spotify:track:1", "name": "FIRESTARTER (feat. Sophie Powers)",
+            "artists": [{"name": n} for n in order], "album": {"name": "FIRESTARTER", "artists": [{"name": "K/DA"}]},
+        })
+        assert t.artist == "K/DA" and t.artists == ("K/DA", "Mimi Webb", "Sophie Powers")
+
+
+def test_track_with_artists_survives_json():
+    t = track_from_mopidy({"uri": "spotify:track:1", "name": "a", "artists": [{"name": "A"}, {"name": "B"}]})
+    assert type(t).from_dict(json.loads(json.dumps(t.to_dict()))) == t
+
+
+@pytest.mark.parametrize("title,artist", [("Asia", "Sia"), ("Kiss", "Kiss")])
+def test_title_that_looks_like_an_artist(title, artist):
+    t = track_from_mopidy({"uri": "youtube:video:1", "name": title, "artists": [{"name": "Zoe"}, {"name": artist}]})
+    assert t.artist == artist

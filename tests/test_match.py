@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from pauliste.match import best_match, same_song
@@ -107,3 +109,82 @@ def test_same_song(title, artist):
 def test_not_same_song(a, b):
     a, b = yt(*a, 200), yt(*b, 200)
     assert not same_song(a, b) and not same_song(b, a)
+
+
+# ---- several artists: Mopidy gives them in no particular order -------------
+KDA = ("K/DA", "League of Legends", "i-dle", "Mimi Webb", "Sophie Powers", "MIYEON", "SOYEON")
+KDA_YT = ("K/DA", "League of Legends", "i-dle", "Mimi Webb")
+
+
+def by(track, artists):
+    return replace(track, artist=artists[0], artists=tuple(artists))
+
+
+@pytest.mark.parametrize("first", KDA)
+@pytest.mark.parametrize("yt_first", KDA_YT)
+def test_any_shared_artist_is_enough(first, yt_first):
+    wanted = by(sp("FIRESTARTER", "", 187), sorted(KDA, key=lambda n: n != first))
+    found = by(yt("FIRESTARTER (feat. Sophie Powers, MIYEON & SOYEON)", "", 188), sorted(KDA_YT, key=lambda n: n != yt_first))
+    cover = by(yt("FIRESTARTER", "", 187), ("AmaLee", "Ironmouse"))
+    assert best_match(wanted, [cover, found]) == found
+    assert best_match(wanted, [cover]) is None
+    assert same_song(wanted, found) and not same_song(wanted, cover)
+
+
+def test_artists_joined_in_one_name():
+    joined = yt("Song", "Ana, Bob, Cleo", 200)
+    split = by(yt("Song", "", 200), ("Cleo", "Ana", "Bob"))
+    assert best_match(sp("Song", "Ana, Bob, Cleo", 200), [split]) == split
+    assert best_match(by(sp("Song", "", 200), ("Cleo", "Ana", "Bob")), [joined]) == joined
+
+
+@pytest.mark.parametrize("wanted,other", [
+    (("DJ Snake", "Lil Jon"), ("DJ Shitiz",)),
+    (("DJ Snake", "Lil Jon"), ("Lil Wayne",)),
+    (("The Weeknd", "Ana"), ("The Beatles",)),
+    (("The Kid LAROI", "Justin Bieber"), ("Justin Timberlake",)),
+    (("Daft Punk",), ("Daft Funk",)),
+    (("Sia", "Ana"), ("Asian Dub",)),
+    (("Ana", "U2"), ("Menu 2",)),
+])
+def test_half_a_name_is_another_artist(wanted, other):
+    a, b = by(sp("Home", "", 200), wanted), by(yt("Home", "", 200), other)
+    assert best_match(a, [b]) is None
+    assert not same_song(a, b) and not same_song(b, a)
+
+
+@pytest.mark.parametrize("a,b", [("The Eagles", "Eagles"), ("Eagles", "The Eagles"), ("The The", "The The"), ("Bob Marley & The Wailers", "Bob Marley")])
+def test_the_does_not_count(a, b):
+    found = yt("Home", b, 200)
+    assert best_match(sp("Home", a, 200), [found]) == found
+
+
+@pytest.mark.parametrize("a,b", [
+    ("3 nuits par semaine", "Trois nuits par semaine"),
+    ("Seven Nation Army", "7 Nation Army"),
+    ("21 Guns", "Twenty-One Guns"),
+    ("Trente-deux degrés", "32 degrés"),
+])
+def test_numbers_in_words_or_digits(a, b):
+    for x, y in ((a, b), (b, a)):
+        found = yt(y, "X", 200)
+        assert best_match(sp(x, "X", 200), [found]) == found
+        assert same_song(sp(x, "X", 200), found)
+
+
+@pytest.mark.parametrize("a,b", [("Part One", "Part 2"), ("Trois nuits", "Deux nuits"), ("21 Guns", "Twenty Guns")])
+def test_other_number_in_words(a, b):
+    assert best_match(sp(a, "X", 200), [yt(b, "X", 200)]) is None
+    assert not same_song(sp(a, "X", 200), yt(b, "X", 200))
+
+
+def test_un_is_an_article_not_a_number():
+    found = yt("Autre monde", "X", 200)
+    assert best_match(sp("Un autre monde", "X", 200), [found]) == found
+
+
+def test_numbers_in_artist_names():
+    pilots = sp("Stressed Out", "Twenty One Pilots", 200)
+    assert best_match(pilots, [yt("Stressed Out", "21 Pilots", 200)])
+    assert same_song(pilots, yt("Twenty One Pilots - Stressed Out (Official Video)", "Some channel", 200))
+    assert same_song(sp("Drag Me Down", "One Direction", 200), yt("Drag Me Down", "OneDirectionVEVO", 200))

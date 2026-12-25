@@ -19,13 +19,18 @@ class Track:
     isrc: str | None = None
     origin: str | None = None  # Spotify URI of a track played through YouTube
     album: str | None = None
+    artists: tuple[str, ...] = ()  # every artist, when there are several; artist is the first
+
+    @property
+    def credits(self) -> tuple[str, ...]:
+        return self.artists or (self.artist,)
 
     def to_dict(self) -> dict:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Track":
-        return cls(**d)
+        return cls(**{**d, "artists": tuple(d.get("artists") or ())})
 
 
 @dataclass

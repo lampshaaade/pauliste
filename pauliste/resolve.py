@@ -160,6 +160,7 @@ class Resolver:
             raise ResolveError("not_found", str(e)) from e
         if "error" in data or "title" not in data:
             raise ResolveError("not_found", f"deezer {deezer_id}")
+        names = tuple(dict.fromkeys(c["name"] for c in data.get("contributors") or [] if c.get("name")))
         return await self.to_youtube(Track(
             uri="deezer:" + deezer_id,
             title=data["title"],
@@ -168,6 +169,7 @@ class Resolver:
             duration_ms=int(data.get("duration") or 0) * 1000 or None,
             image=(data.get("album") or {}).get("cover_big"),
             album=(data.get("album") or {}).get("title"),
+            artists=names if len(names) > 1 else (),
         ))
 
     async def _subsonic_share(self, share_id: str) -> Track:

@@ -256,3 +256,15 @@ async def test_search_unknown_source_is_refused(env):
     _, r = env
     with pytest.raises(ValueError):
         await r.search("abba", "deezer")
+
+
+@respx.mock
+async def test_deezer_track_with_several_artists(env):
+    fake, r = env
+    respx.get("https://api.deezer.com/track/7").mock(return_value=httpx.Response(200, json={
+        "id": 7, "title": "FIRESTARTER", "duration": 187, "artist": {"name": "K/DA"},
+        "contributors": [{"name": "K/DA"}, {"name": "League of Legends"}]}))
+    found = Track("youtube:video:fs", "FIRESTARTER", "League of Legends", "youtube", 188000)
+    fake.search_results["youtube:|any=K/DA FIRESTARTER"] = [found]
+    track = await r.resolve(ref("https://www.deezer.com/track/7"))
+    assert (track.uri, track.artist) == (found.uri, "K/DA")

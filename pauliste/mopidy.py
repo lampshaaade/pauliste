@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import re
 from dataclasses import replace
 from typing import Any
 
@@ -36,21 +37,32 @@ class MopidyLoadError(MopidyError):
 NO_ALBUM = "YouTube Playlist"  # what Mopidy-YouTube says of a video without an album
 
 
+def _artist_names(d: dict) -> tuple[str, ...]:
+    """Every artist, the main one first. Mopidy keeps them in a set, so their order means nothing:
+    the album's artists are put first, those the title names as guests (« feat. … ») last."""
+    names = {a["name"] for a in d.get("artists") or [] if a.get("name")}
+    main = {a.get("name") for a in (d.get("album") or {}).get("artists") or []}
+    guests = re.search(r"[(\[].*|\b(feat|ft)\b.*", (d.get("name") or "").casefold())
+    title = guests.group() if guests else ""
+    return tuple(sorted(names, key=lambda n: (n not in main, n.casefold() in title, n.casefold(), n)))
+
+
 def track_from_mopidy(d: dict) -> Track:
     uri = d["uri"]
     scheme = uri.split(":", 1)[0]
     if scheme not in _SOURCES:
         raise ValueError(f"source inconnue : {uri}")
-    artists = d.get("artists") or []
+    artists = _artist_names(d)
     album = (d.get("album") or {}).get("name") or None
     return Track(
         uri=uri,
         title=d.get("name") or uri,
-        artist=(artists[0].get("name") or "") if artists else "",
+        artist=artists[0] if artists else "",
         source=_SOURCES[scheme],
         duration_ms=d.get("length"),
         isrc=d.get("isrc"),
         album=None if album == NO_ALBUM else album,
+        artists=artists if len(artists) > 1 else (),
     )
 
 
