@@ -879,3 +879,19 @@ async def test_waiting_track_not_moved_just_before_the_fade_nor_tried_twice(env)
     assert e.b.position == 0 and e.player._idle_ready
     await e.tick(e.a, 94100)
     assert len(e.fades()) == 1
+
+
+async def test_removed_playlist_leaves_the_idle_deck_at_once(env):
+    e = env
+    e.a.playlists["youtube:playlist:p"], e.a.playlists["youtube:playlist:q"] = [T[1].uri], [T[2].uri]
+    for name in ("p", "q"):
+        e.party.add_fallback(f"youtube:playlist:{name}", name.upper(), 1)
+    await e.add(T[0])
+    await e.start()
+    await e.tick(e.a, 5000)
+    gone = e.player._idle_item
+    e.party.remove_fallback(gone.playlist_uri)
+    await e.tick(e.a, 5250)
+    await e.tick(e.a, 5500)
+    assert e.player._idle_item.playlist != gone.playlist and e.player._idle_ready
+    assert e.party.now_playing.track == T[0]

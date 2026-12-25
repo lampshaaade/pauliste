@@ -358,6 +358,8 @@ class Party:
             return False
         self.fallback = kept
         self.fallback_version += 1
+        if self.auto_next and self.auto_next.playlist_uri == uri:
+            self.auto_next = None  # no longer announced; the player looks for another
         self._changed()
         return True
 

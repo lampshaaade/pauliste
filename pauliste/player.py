@@ -81,6 +81,7 @@ class Player:
         self._seen_playing = False
         self._fallback: list[tuple[str, str]] = []  # (track uri, playlist uri)
         self._fallback_version = -1
+        self._fallback_read: set[str] = set()  # playlists whose tracks are, or were, in _fallback
         self._reserve: list[QueueItem] = []  # fallback tracks chosen for the plan, not heard yet
         self._tlid: int | None = None  # current track in Mopidy's tracklist
         self._plan: list[tuple[int, QueueItem]] = []  # next ones, in Mopidy's tracklist
@@ -388,13 +389,19 @@ class Player:
     def _check_fallback_version(self) -> None:
         if self._fallback_version != self.party.fallback_version:
             self._fallback_version = self.party.fallback_version
-            self._fallback = []
-            self._reserve = []
+            # Reading a playlist can take many seconds: keep what comes from those still chosen.
+            sources = set(self._fallback_sources())
+            self._fallback = [(u, p) for u, p in self._fallback if p in sources]
+            self._fallback_read &= sources
+            self._reserve = [i for i in self._reserve if i.playlist_uri in sources]
             self._reserve_retry_at = 0.0
 
     async def _next_fallback(self) -> QueueItem | None:
         self._check_fallback_version()
         misses = 0
+        new = [s for s in self._fallback_sources() if s not in self._fallback_read]
+        if self._fallback and new:
+            await self._load_fallback(new)
         for _ in range(2):  # refill once if exhausted
             images = {f["uri"]: f.get("image") for f in self.party.fallback}
             names = {f["uri"]: f.get("name") for f in self.party.fallback}
@@ -412,8 +419,10 @@ class Player:
                             if misses >= FALLBACK_TRIES:
                                 return None  # the rest of the list waits for the next tick
                             continue
-                    return QueueItem(secrets.token_hex(4), track, None, self.party.clock(), names.get(playlist))
-            await self._load_fallback()
+                    if playlist not in self._fallback_sources():
+                        continue  # removed by the host during the search
+                    return QueueItem(secrets.token_hex(4), track, None, self.party.clock(), names.get(playlist), playlist)
+            await self._load_fallback(self._fallback_sources())
             if not self._fallback:
                 return None
         return None
@@ -424,9 +433,11 @@ class Player:
             return track
         return self.site.dress(track) if track else self.site.named(uri)
 
-    async def _load_fallback(self) -> None:
-        uris: list[tuple[str, str]] = []
-        for source in self._fallback_sources():
+    async def _load_fallback(self, sources: list[str]) -> None:
+        """Adds the tracks of these playlists to those not played yet."""
+        uris = list(self._fallback)
+        for source in sources:
+            self._fallback_read.add(source)
             try:
                 uris.extend((u, source) for u in await self.source_of(source).expand(source))
             except MopidyError:

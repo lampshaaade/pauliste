@@ -54,6 +54,7 @@ class QueueItem:
     guest_id: str | None  # None = fallback track
     added_at: float
     playlist: str | None = None  # name of the backup playlist it comes from
+    playlist_uri: str | None = None  # its address, not saved: only used before the track is played
 
     def to_dict(self) -> dict:
         return {

@@ -859,3 +859,88 @@ async def test_refused_by_youtube_is_skipped_at_once(env, tmp_path):
     await player.tick()
     assert party.alerts == ["Titre illisible (vidéo bloquée dans ce pays), passé : Interdit — X"]
     assert party.now_playing is None or party.now_playing.track != bad
+
+
+# ---- a backup playlist removed or added: only what changed is read again -------------------
+def two_playlists(party, fake):
+    """Two playlists of three tracks each; returns the list of the playlists read."""
+    for name in ("p", "q"):
+        tracks = [Track(f"youtube:video:{name}{i}", f"{name} {i}", name, "youtube", 100000) for i in range(3)]
+        fake.library.update({t.uri: t for t in tracks})
+        fake.playlists[f"youtube:playlist:{name}"] = [t.uri for t in tracks]
+        party.add_fallback(f"youtube:playlist:{name}", name.upper(), 3)
+    read, expand = [], fake.expand
+
+    async def spy(uri):
+        read.append(uri)
+        return await expand(uri)
+    fake.expand = spy
+    return read
+
+
+async def test_removing_a_playlist_does_not_read_the_others_again(env):
+    party, fake, player, clock = env
+    read = two_playlists(party, fake)
+    await start_playing(player, clock)
+    await player.tick()
+    await player.tick()
+    read.clear()
+    party.remove_fallback("youtube:playlist:p")
+    for _ in range(3):
+        await player.tick()
+    assert read == []
+    assert fake.ahead and all(uri.startswith("youtube:video:q") for uri in fake.ahead)
+
+
+async def test_next_track_of_a_kept_playlist_stays(env):
+    party, fake, player, clock = env
+    two_playlists(party, fake)
+    await start_playing(player, clock)
+    await player.tick()
+    await player.tick()
+    kept = party.auto_next
+    party.remove_fallback("youtube:playlist:p" if kept.playlist == "Q" else "youtube:playlist:q")
+    assert party.auto_next == kept
+    await player.tick()
+    assert party.auto_next == kept
+
+
+async def test_next_track_of_a_removed_playlist_is_no_longer_announced(env):
+    party, fake, player, clock = env
+    two_playlists(party, fake)
+    await start_playing(player, clock)
+    await player.tick()
+    gone = party.auto_next.playlist
+    party.remove_fallback(f"youtube:playlist:{gone.lower()}")
+    assert party.auto_next is None  # at once, before the player has looked for another
+    await player.tick()
+    assert party.auto_next.playlist != gone
+
+
+async def test_adding_a_playlist_reads_only_that_one(env):
+    party, fake, player, clock = env
+    read = two_playlists(party, fake)
+    await start_playing(player, clock)
+    await player.tick()
+    fake.playlists["youtube:playlist:n"] = [YT2.uri]
+    read.clear()
+    party.add_fallback("youtube:playlist:n", "N", 1)
+    for _ in range(3):
+        await player.tick()
+    assert set(read) <= {"youtube:playlist:n"}
+    seen = {i.playlist for i in player._reserve}
+    while "N" not in seen and len(read) <= 1:  # it comes before the others are read again
+        seen.add((await player._next_fallback()).playlist)
+    assert "N" in seen and read == ["youtube:playlist:n"]
+
+
+async def test_playlist_removed_during_a_slow_search_is_not_played(env):
+    party, fake, player, _ = env
+    two_playlists(party, fake)
+    lookup = fake.lookup
+
+    async def slow(uri):
+        party.remove_fallback("youtube:playlist:p")
+        return await lookup(uri)
+    fake.lookup = slow
+    assert (await player._next_fallback()).playlist == "Q"
