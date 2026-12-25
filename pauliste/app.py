@@ -10,13 +10,17 @@ import io
 import json
 import logging
 import math
+import os
 import re
 import secrets
+import signal
+import threading
 from pathlib import Path
 from typing import AsyncIterator, Awaitable, Callable
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
 import anyio
+import httpx
 import segno
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
@@ -160,6 +164,27 @@ async def watch_listeners(radio: Radio, party: Party) -> None:
         await asyncio.sleep(LISTENERS_S)
 
 
+PLAYER_CONTROL_PORT = 6679  # deploy/mopidy/logwatch.py
+LEAVE_S = 4  # pages keep connections open: the server would wait for them for ever
+
+
+def leave_process() -> None:
+    """End this process: Docker starts the container again."""
+    log.warning("restart asked by the host")
+    late = threading.Timer(LEAVE_S, os._exit, [1])
+    late.daemon = True
+    late.start()
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+async def restart_player(http: httpx.AsyncClient, mopidy_url: str) -> bool:
+    try:
+        r = await http.post(f"http://{urlsplit(mopidy_url).hostname}:{PLAYER_CONTROL_PORT}/restart", timeout=5)
+        return r.status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
 def create_app(
     settings: Settings,
     party: Party,
@@ -170,6 +195,7 @@ def create_app(
     hub: AudioHub | None = None,
     mixer=None,
     radio: Radio | None = None,
+    leave: Callable[[], None] = leave_process,
 ) -> FastAPI:
     analyzer = analyzer or Analyzer()
     i18n.set_lang(settings.ui_lang)
@@ -777,6 +803,31 @@ def create_app(
     @app.post("/api/host/ban", dependencies=[host])
     async def host_ban(body: dict = Body(...)):
         party.ban(str(body.get("guest_id", "")), bool(body.get("banned", True)))
+        return {"ok": True}
+
+    @app.post("/api/host/guests/remove", dependencies=[host])
+    async def host_remove_guest(body: dict = Body(...)):
+        return {"ok": party.remove_guest(str(body.get("guest_id", "")))}
+
+    @app.post("/api/host/guests/clear", dependencies=[host])
+    async def host_clear_guests():
+        return {"ok": True, "removed": party.clear_guests()}
+
+    @app.post("/api/host/restart", dependencies=[host])
+    async def host_restart(body: dict = Body(...)):
+        what = body.get("what")
+        if what == "app":
+            party.flush()  # before anything else: nothing is lost if the end is not clean
+            asyncio.get_running_loop().call_later(0.3, leave)  # the answer goes out first
+            return {"ok": True}
+        if what != "players":
+            return JSONResponse({"error": "bad_restart"}, status_code=400)
+        urls = [u for u in (settings.mopidy_url, settings.mopidy_url_b) if u]
+        done = await asyncio.gather(*(restart_player(party.resolver.http, u) for u in urls))
+        failed = [str(n) for n, ok in enumerate(done, 1) if not ok]
+        if failed:
+            return JSONResponse({"error": tr("Pas de réponse du lecteur {n} : son image est-elle à jour ? Sinon, redémarre son conteneur.",
+                                             n=", ".join(failed))}, status_code=502)
         return {"ok": True}
 
     @app.post("/api/host/volume", dependencies=[host])

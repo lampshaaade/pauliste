@@ -589,3 +589,42 @@ async def test_sharing_a_long_track_says_it_waits_for_the_host(env):
     await joined(client)
     r = await client.get("/share", params={"text": "https://youtu.be/mix"})
     assert r.headers["location"] == "/?added=approval"
+
+
+async def test_host_removes_and_clears_guests(env):
+    client, party, _, _ = env
+    await joined(client)
+    party.join("other", "Bob")
+    gid = party.guest(client.cookies["device"]).id
+    for path in ("guests/remove", "guests/clear", "restart"):
+        assert (await client.post("/api/host/" + path, json={})).status_code == 401
+    await host(client)
+    assert (await client.post("/api/host/guests/remove", json={"guest_id": gid})).json() == {"ok": True}
+    assert (await client.get("/api/me")).json().get("guest") is None
+    assert (await client.post("/api/host/guests/clear", json={})).json() == {"ok": True, "removed": 1}
+    assert not party.guests
+
+
+@respx.mock
+async def test_host_restarts_the_players(tmp_path):
+    fake = FakeMopidy([YT])
+    a = respx.post("http://mopidy:6679/restart").mock(return_value=httpx.Response(200))
+    b = respx.post("http://mopidy-b:6679/restart").mock(return_value=httpx.Response(200))
+    async with httpx.AsyncClient() as http:
+        resolver = Resolver(fake, http)
+        party = Party(TokenBook(), FairQueue(), resolver, Store(tmp_path / "s.json"))
+        left = []
+        app = create_app(settings(tmp_path, mopidy_url_b="http://mopidy-b:6680"), party, Player(party, fake, resolver, []),
+                         start_player=False, leave=lambda: left.append(1))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as client:
+            await host(client)
+            assert (await client.post("/api/host/restart", json={"what": "players"})).json() == {"ok": True}
+            assert a.called and b.called and not left
+            b.mock(side_effect=httpx.ConnectError("x"))
+            r = await client.post("/api/host/restart", json={"what": "players"})
+            assert r.status_code == 502 and "2" in r.json()["error"]
+            assert (await client.post("/api/host/restart", json={"what": "x"})).status_code == 400
+            party.join("d", "Alice")
+            assert (await client.post("/api/host/restart", json={"what": "app"})).json() == {"ok": True}
+            await asyncio.sleep(0.4)
+            assert left == [1]

@@ -6,6 +6,9 @@ Everything is passed on unchanged. When a known problem shows up (expired YouTub
 it is written to $STATUS_DIR/$PAULISTE_DECK.json, which Pauliste reads to warn the host.
 Videos YouTube refuses are written there too, with the reason, so that Pauliste skips them at once.
 Starting again starts with a clean slate: new cookies mean a restart.
+
+POST /restart on $CONTROL_PORT (6679), reachable from Pauliste only like Mopidy itself, ends Mopidy and
+this process: Docker then starts the container again. It works even when Mopidy no longer answers.
 """
 
 import json
@@ -14,7 +17,9 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 PATTERNS = {"youtube_cookies": "cookies are no longer valid",
@@ -35,6 +40,7 @@ REASONS = [(key, re.compile(pattern, re.I)) for key, pattern in (
 )]
 LIVE = re.compile(r"Skipping YouTube live/upcoming playback resolution: ([\w-]{11})")
 REFUSED_KEPT = 50
+GRACE_S = 5  # for Mopidy to stop by itself
 
 
 def refusal(text: str) -> tuple[str, str] | None:
@@ -80,8 +86,44 @@ class Watch:
             pass  # no status folder: the music matters more than the warning
 
 
-def run(cmd: list[str], watch: Watch) -> int:
+def _end(proc: subprocess.Popen) -> None:
+    proc.terminate()
+    try:
+        proc.wait(GRACE_S)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    os._exit(1)  # not sys.exit: a download still running would keep the main thread reading
+
+
+def listen(address: tuple[str, int], proc: subprocess.Popen) -> None:
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 5
+
+        def do_POST(self):
+            wanted = self.path == "/restart"
+            self.send_response(200 if wanted else 404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            if wanted:
+                print("logwatch: restart asked by the host", file=sys.stderr, flush=True)
+                threading.Thread(target=_end, args=(proc,), daemon=True).start()
+
+        def log_message(self, *_):
+            pass
+
+    try:
+        server = HTTPServer(address, Handler)
+    except OSError as e:
+        print(f"logwatch: no restart from the host page: {e}", file=sys.stderr, flush=True)
+        return
+    print(f"logwatch: control port {server.server_port}", file=sys.stderr, flush=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def run(cmd: list[str], watch: Watch, control: tuple[str, int] | None = None) -> int:
     proc = subprocess.Popen(cmd, stderr=subprocess.PIPE)
+    if control:
+        listen(control, proc)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda s, _f: proc.send_signal(s))
     out = sys.stderr.buffer if hasattr(sys.stderr, "buffer") else None
@@ -97,4 +139,5 @@ def run(cmd: list[str], watch: Watch) -> int:
 
 if __name__ == "__main__":
     status = Path(os.environ.get("STATUS_DIR", "/var/lib/pauliste-status"))
-    sys.exit(run(sys.argv[1:], Watch(status / f"{os.environ.get('PAULISTE_DECK', 'deck')}.json")))
+    sys.exit(run(sys.argv[1:], Watch(status / f"{os.environ.get('PAULISTE_DECK', 'deck')}.json"),
+                 control=("0.0.0.0", int(os.environ.get("CONTROL_PORT") or 6679))))

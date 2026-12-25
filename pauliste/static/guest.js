@@ -168,7 +168,7 @@ async function onMineClick(e) {
 // Spread over a second, so that all the phones do not ask at once.
 let queueSeen = null, mineTimer = null;
 function watchQueue(s) {
-  const seen = [s.now_playing && s.now_playing.id, s.approvals, ...(s.failed || []), ...s.queue.map((t) => t.id)].join();
+  const seen = [s.now_playing && s.now_playing.id, s.approvals, s.removals, ...(s.failed || []), ...s.queue.map((t) => t.id)].join();
   if (seen === queueSeen) return;
   const first = queueSeen === null;
   queueSeen = seen;

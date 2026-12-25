@@ -37,7 +37,8 @@ The app speaks English and French: set `UI_LANG: en` in `compose.yml` (French is
 
 - Pause, seek, skip, volume and crossfade length. A light tells when the next track is loaded, so a skip fades
   instead of cutting.
-- Remove a track (the token is refunded), give or take tokens, block a guest, close the party.
+- Remove a track (the token is refunded), give or take tokens, block or delete a guest, clear the guest list, close the party.
+- Restart the players or Pauliste itself when something is stuck: the queue, guests and tokens are kept.
 - Tracks over 10 minutes (mixes, whole albums in one video) wait for the host's approval. The limit can be changed.
 - Same volume from one track to the next (needs the two players). Each one is measured as a whole
   before it plays, so a soft intro stays soft.

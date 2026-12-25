@@ -77,6 +77,10 @@
           <summary><span class="name">Invités</span><span id="f-guests-sum" class="sum"></span><svg class="ico chev"><use href="#i-chev"/></svg></summary>
           <div class="body">
             <table id="guests"></table>
+            <div id="guests-clear-row" class="switch hidden">
+              <span>Vider la liste <span class="small muted">les invités bloqués restent</span></span>
+              <button id="guests-clear" class="secondary sm danger" type="button">Vider</button>
+            </div>
           </div>
         </details>
         <details id="f-access" class="fold">
@@ -233,6 +237,20 @@
             <ol id="alerts" class="queue small"></ol>
             <p id="alerts-empty" class="small muted">Rien à signaler</p>
             <button id="alerts-more" class="link hidden" type="button"></button>
+          </div>
+        </details>
+        <details id="f-repair" class="fold">
+          <summary><span class="name">Dépannage</span><span class="sum"></span><svg class="ico chev"><use href="#i-chev"/></svg></summary>
+          <div class="body">
+            <p class="small muted lead">Si quelque chose reste bloqué. La file, les invités et les jetons sont gardés.</p>
+            <div class="switch">
+              <span>Lecteurs <span class="small muted">le titre en cours reprend au début</span></span>
+              <button id="restart-players" class="secondary sm" type="button">Redémarrer</button>
+            </div>
+            <div class="switch">
+              <span>Pauliste <span class="small muted">les pages se reconnectent seules</span></span>
+              <button id="restart-app" class="secondary sm" type="button">Redémarrer</button>
+            </div>
           </div>
         </details>
       </div>

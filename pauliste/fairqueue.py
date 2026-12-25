@@ -63,6 +63,12 @@ class FairQueue:
     def played_count(self, gid: str | None) -> int:
         return self._played.get(gid, 0) if gid is not None else 0
 
+    def forget(self, gid: str) -> None:
+        """A guest is gone: their waiting items and their turns played."""
+        for it in [i for i in self._items if i.guest_id == gid]:
+            self.remove(it.id)
+        self._played.pop(gid, None)
+
     def replace_track(self, item_id: str, track: Track) -> None:
         for i, it in enumerate(self._items):
             if it.id == item_id:

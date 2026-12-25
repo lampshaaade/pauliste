@@ -421,6 +421,26 @@
   "+1 dans {when}": "+1 in {when}",
   "{n} jeton": "{n} token",
   "{n} jetons": "{n} tokens",
-  "Jetons et durée": "Tokens and length"
+  "Jetons et durée": "Tokens and length",
+  "Vider la liste": "Clear the list",
+  "les invités bloqués restent": "blocked guests stay",
+  "Vider": "Clear",
+  "Dépannage": "Troubleshooting",
+  "Si quelque chose reste bloqué. La file, les invités et les jetons sont gardés.": "If something is stuck. The queue, guests and tokens are kept.",
+  "Lecteurs": "Players",
+  "le titre en cours reprend au début": "the current track starts over",
+  "Redémarrer": "Restart",
+  "les pages se reconnectent seules": "pages reconnect by themselves",
+  "Supprimer": "Delete",
+  "Supprimer {name}": "Delete {name}",
+  "{name} supprimé": "{name} deleted",
+  "Supprimer {name} ? Ses titres en attente seront retirés. Pour l'empêcher de revenir, bloque-le plutôt.": "Delete {name}? Their waiting tracks will be removed. To keep them out, block them instead.",
+  "Vider la liste des invités ? Leurs titres en attente seront retirés, et chacun devra choisir un pseudo pour revenir.": "Clear the guest list? Their waiting tracks will be removed, and everyone will have to choose a nickname to come back.",
+  "Liste des invités vidée": "Guest list cleared",
+  "Redémarrer les lecteurs ? La musique s'arrête le temps qu'ils reviennent.": "Restart the players? The music stops until they are back.",
+  "Les lecteurs redémarrent": "The players are restarting",
+  "Redémarrer Pauliste ? Les pages sont coupées quelques secondes.": "Restart Pauliste? Pages are cut off for a few seconds.",
+  "Pauliste redémarre": "Pauliste is restarting",
+  "Pas de réponse du lecteur {n} : son image est-elle à jour ? Sinon, redémarre son conteneur.": "No answer from player {n}: is its image up to date? If it is, restart its container."
  }
 }

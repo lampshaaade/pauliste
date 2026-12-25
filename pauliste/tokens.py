@@ -62,6 +62,9 @@ class TokenBook:
         acc = self._account(gid)
         acc[0] = max(0, acc[0] + n)
 
+    def forget(self, gid: str) -> None:
+        self._accounts.pop(gid, None)
+
     def configure(self, initial: int, refill_seconds: float, cap: int) -> None:
         for gid in list(self._accounts):
             self._account(gid)

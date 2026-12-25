@@ -347,3 +347,41 @@ def test_image_has_the_bandcamp_module(tmp_path):
     assert "COPY bandcamp /tmp/bandcamp" in dockerfile and "pauliste_bandcamp.backend" in dockerfile
     _, text, _ = run(tmp_path)
     assert "[bandcamp]\nenabled = true" in text
+
+
+@pytest.mark.parametrize("stubborn", [False, True])
+def test_logwatch_restarts_on_request(tmp_path, stubborn):
+    """The container's first process ends, whatever Mopidy does: Docker starts it again."""
+    import http.client
+    import sys
+    import time
+    child = "import signal, sys, time; " + ("signal.signal(signal.SIGTERM, signal.SIG_IGN); " if stubborn else "") + \
+            "print('up', file=sys.stderr, flush=True); time.sleep(60)"
+    code = f"import sys; sys.path.insert(0, {str(MOPIDY)!r}); import logwatch as l; l.GRACE_S = 0.5; from pathlib import Path; " \
+           f"w = l.Watch(Path({str(tmp_path / 'a.json')!r})); " \
+           f"l.run([sys.executable, '-c', {child!r}], w, control=('127.0.0.1', 0))"
+    p = subprocess.Popen([sys.executable, "-B", "-c", code], stderr=subprocess.PIPE, text=True)
+    try:
+        lines = [p.stderr.readline(), p.stderr.readline()]
+        port = int(next(x for x in lines if "control port" in x).split()[-1])
+        for method, path, status in (("GET", "/restart", 501), ("POST", "/other", 404), ("POST", "/restart", 200)):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request(method, path)
+            assert c.getresponse().status == status
+            c.close()
+        t = time.monotonic()
+        p.wait(timeout=5)
+        assert time.monotonic() - t < 4
+    finally:
+        p.kill()
+        p.stderr.close()
+
+
+def test_logwatch_runs_without_its_control_port(tmp_path):
+    import socket
+    import sys
+    mod = _watch()
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        assert mod.run([sys.executable, "-c", "raise SystemExit(3)"], mod.Watch(tmp_path / "x.json"), control=s.getsockname()) == 3

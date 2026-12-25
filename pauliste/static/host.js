@@ -188,7 +188,10 @@ function render(s) {
       <td class="end">
         <span class="seg"><button data-grant="${esc(g.id)}" data-n="-1" aria-label="${esc(tr("Retirer un jeton à {name}", { name: g.name }))}">−1</button><button data-grant="${esc(g.id)}" data-n="1" aria-label="${esc(tr("Donner un jeton à {name}", { name: g.name }))}">+1</button></span>
         <button class="link" data-ban="${esc(g.id)}" data-banned="${!g.banned}">${g.banned ? tr("Débloquer") : tr("Bloquer")}</button>
+        <button class="secondary icon" data-guest-remove="${esc(g.id)}" title="${tr("Supprimer")}" aria-label="${esc(tr("Supprimer {name}", { name: g.name }))}">${ICON("x")}</button>
       </td></tr>`).join("") || `<tr><td class="muted small">${tr("Personne pour l'instant")}</td></tr>`;
+
+  $("guests-clear-row").classList.toggle("hidden", !s.guests.some((g) => !g.banned));
 
   if (!$("settings").contains(document.activeElement)) {
     $("s-initial").value = s.settings.initial;
@@ -282,6 +285,11 @@ document.addEventListener("click", (e) => {
   if (b.dataset.grant) act("/api/host/grant", { guest_id: b.dataset.grant, n: Number(b.dataset.n) });
   if (b.dataset.fallbackRemove) act("/api/host/fallback/remove", { uri: b.dataset.fallbackRemove }, tr("Playlist retirée"));
   if (b.dataset.ban) act("/api/host/ban", { guest_id: b.dataset.ban, banned: b.dataset.banned === "true" });
+  if (b.dataset.guestRemove) {
+    const g = state.guests.find((x) => x.id === b.dataset.guestRemove);
+    if (g && confirm(tr("Supprimer {name} ? Ses titres en attente seront retirés. Pour l'empêcher de revenir, bloque-le plutôt.", { name: g.name })))
+      act("/api/host/guests/remove", { guest_id: g.id }, tr("{name} supprimé", { name: g.name }));
+  }
 });
 
 $("login-form").addEventListener("submit", async (e) => {
@@ -333,6 +341,20 @@ $("closed").addEventListener("click", () => {
   if (closing && !confirm(tr("Fermer la soirée ? Les invités ne pourront plus rien ajouter."))) return;
   act("/api/host/closed", { closed: closing }, closing ? tr("Soirée fermée") : tr("Soirée rouverte"));
 });
+$("guests-clear").addEventListener("click", () => {
+  if (confirm(tr("Vider la liste des invités ? Leurs titres en attente seront retirés, et chacun devra choisir un pseudo pour revenir.")))
+    act("/api/host/guests/clear", {}, tr("Liste des invités vidée"));
+});
+async function restart(what, question, okText) {
+  if (!confirm(question)) return;
+  const { status, data } = await api("/api/host/restart", { what });
+  if (status === 200) banner(okText, true);
+  else if (status !== 401) banner(data.error || tr("Erreur"), false);
+}
+$("restart-players").addEventListener("click", () => restart("players",
+  tr("Redémarrer les lecteurs ? La musique s'arrête le temps qu'ils reviennent."), tr("Les lecteurs redémarrent")));
+$("restart-app").addEventListener("click", () => restart("app",
+  tr("Redémarrer Pauliste ? Les pages sont coupées quelques secondes."), tr("Pauliste redémarre")));
 $("volume").addEventListener("input", (e) => {
   $("vol-val").textContent = e.target.value;
   clearTimeout(volumeTimer);

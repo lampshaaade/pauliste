@@ -83,6 +83,7 @@ class Party:
         self.skipping: str | None = None  # item the host is skipping right now
         self.guests: dict[str, Guest] = {}  # guest id -> Guest
         self._devices: dict[str, str] = {}  # device token -> guest id
+        self.removals = 0  # guests removed: tells their pages to ask who they are again
         self.now_playing: QueueItem | None = None
         self.auto_next: QueueItem | None = None  # backup track the player will play if nobody adds one
         self.alerts: list[str] = []
@@ -171,6 +172,8 @@ class Party:
         except Exception:  # network…
             return self._result(gid, False, None, "not_found")
         async with self._lock:
+            if gid not in self.guests:  # removed by the host meanwhile
+                return self._result(None, False, None, "no_guest")
             pending = [i.track for i in self.queue.ordered()] + [i.track for i in self.approvals]
             if self.now_playing:
                 pending.append(self.now_playing.track)
@@ -272,6 +275,34 @@ class Party:
         if gid in self.guests:
             self.guests[gid].banned = banned
             self._changed()
+
+    def remove_guest(self, gid: str) -> bool:
+        """Forget a guest, with their tokens and waiting tracks. One that plays goes on. Their phone
+        may join again, as somebody new: blocking is what keeps someone out."""
+        if not self._forget_guest(gid):
+            return False
+        self._changed()
+        return True
+
+    def clear_guests(self) -> int:
+        """Forget every guest except the blocked ones, who would otherwise be let in again."""
+        gone = [g.id for g in self.guests.values() if not g.banned]
+        for gid in gone:
+            self._forget_guest(gid)
+        if gone:
+            self._changed()
+        return len(gone)
+
+    def _forget_guest(self, gid: str) -> bool:
+        if self.guests.pop(gid, None) is None:
+            return False
+        self._devices = {d: g for d, g in self._devices.items() if g != gid}
+        self.queue.forget(gid)
+        self.tokens.forget(gid)
+        self.approvals = [i for i in self.approvals if i.guest_id != gid]
+        self.failed = [f for f in self.failed if f[0].guest_id != gid]
+        self.removals += 1
+        return True
 
     def configure(self, initial: int, refill_minutes: float, cap: int) -> None:
         self.tokens.configure(int(initial), float(refill_minutes) * 60, int(cap))
@@ -462,6 +493,7 @@ class Party:
             "radio": self.radio,
             "max_minutes": self.max_minutes,
             "failed": [i.id for i, _ in self.failed],  # same: one could not be played
+            "removals": self.removals,
             "approvals": len(self.approvals),  # tells guests' pages that one was decided
         }
 

@@ -36,7 +36,9 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
 
 - Pause, avance dans le titre, titre suivant, volume et durée du fondu. Un voyant indique quand le titre suivant est
   chargé : passer fait alors un fondu au lieu d'une coupure.
-- Retirer un titre (le jeton est rendu), donner ou retirer des jetons, bloquer un invité, fermer la soirée.
+- Retirer un titre (le jeton est rendu), donner ou retirer des jetons, bloquer ou supprimer un invité, vider la liste des
+  invités, fermer la soirée.
+- Redémarrer les lecteurs ou Pauliste lui-même si quelque chose reste bloqué : la file, les invités et les jetons sont gardés.
 - Les titres de plus de 10 minutes (mixes, albums entiers en une vidéo) attendent l'accord de l'hôte. La limite se règle.
 - Le même volume d'un titre à l'autre (il faut les deux lecteurs). Chacun est mesuré en entier
   avant de passer : une intro douce reste douce.

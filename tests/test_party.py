@@ -556,3 +556,53 @@ async def test_guest_is_told_that_a_track_could_not_be_played(env):
     for n in range(5):
         party.refund_failed(QueueItem(f"x{n}", SP, g.id, 0))
     assert [m["id"] for m in party.mine(g.id)] == ["x2", "x3", "x4"]
+
+
+async def test_remove_guest_forgets_them_and_their_waiting_tracks(env):
+    party, *_ = env
+    a, b = party.join("dev1", "Alice"), party.join("dev2", "Bob")
+    await party.add("dev1", LINK)
+    await party.add("dev2", LINK2)
+    assert party.remove_guest(a.id) and not party.remove_guest(a.id)
+    assert party.guest("dev1") is None and [g.id for g in party.guests.values()] == [b.id]
+    assert [i.guest_id for i in party.queue.ordered()] == [b.id]
+    saved = party.snapshot()
+    assert a.id not in saved["tokens"]["accounts"] and "dev1" not in saved["devices"]
+    assert (await party.add("dev1", LINK)).error == "no_guest"
+    assert party.join("dev1", "Alice").id != a.id  # may come back, as somebody new
+
+
+async def test_remove_guest_while_their_track_plays(env):
+    party, *_ = env
+    a = party.join("dev1", "Alice")
+    await party.add("dev1", LINK)
+    item = party.pop_next()
+    party.set_now_playing(item)
+    party.remove_guest(a.id)
+    assert party.public_state()["now_playing"]["id"] == item.id  # goes on
+    party.refund_failed(item)  # no account opened again
+    assert a.id not in party.snapshot()["tokens"]["accounts"]
+
+
+async def test_guest_removed_while_their_track_is_looked_up(env):
+    party, *_ = env
+    a = party.join("dev1", "Alice")
+
+    async def slow():
+        party.remove_guest(a.id)
+        return YT_DQ
+
+    assert (await party._add_resolved(a.id, slow())).error == "no_guest"
+    assert not len(party.queue) and a.id not in party.snapshot()["tokens"]["accounts"]
+
+
+async def test_clear_guests_keeps_the_blocked_ones(env):
+    party, *_ = env
+    party.join("dev1", "Alice")
+    b = party.join("dev2", "Bob")
+    party.join("dev3", "Chloe")
+    party.ban(b.id, True)
+    before = party.public_state()["removals"]
+    assert party.clear_guests() == 2
+    assert list(party.guests) == [b.id] and party.guest("dev2").banned
+    assert party.public_state()["removals"] > before  # guests' pages ask who they are again
