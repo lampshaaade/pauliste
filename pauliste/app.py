@@ -33,6 +33,7 @@ from .gerbeur import Gerbeur, GerbeurError
 from .genres import Genres
 from .gerbeur_publish import CHOICES, GerbeurAccount, Publisher, choose
 from .health import Health
+from .clips import Clips
 from .audio import AudioHub, Listener
 from .config import Settings
 from .i18n import tr
@@ -219,12 +220,15 @@ def create_app(
 
     health = Health(party.resolver.http, party.resolver.subsonic, settings.status_dir)
 
+    clips = Clips(party, party.resolver.http, settings.mopidy_url, Path(settings.status_dir) / "clips")
+
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
         tasks = []
         if start_player:
             tasks.append(asyncio.create_task(player.run()))
             tasks.append(asyncio.create_task(health.run()))
+            tasks.append(asyncio.create_task(clips.run()))
             if settings.spectrum_source and mixer is None:  # with two decks the mix feeds the spectrum
                 tasks.append(asyncio.create_task(pcm_client(*settings.spectrum_source, analyzer)))
             if hub:
@@ -446,6 +450,13 @@ def create_app(
 
     art = ArtFinder(party.resolver.http, party.resolver.subsonic)
     art_limit = RateLimiter(240, 60)
+
+    @app.get("/api/clip/{video_id}")
+    async def clip(video_id: str):
+        f = clips.file(video_id)
+        if f is None:
+            return Response(status_code=404)
+        return FileResponse(f, media_type="video/mp4", headers={"Cache-Control": "private, max-age=86400"})
 
     @app.get("/api/art")
     async def cover(request: Request, uri: str = "", artist: str = "", title: str = ""):
@@ -756,6 +767,22 @@ def create_app(
         return pin_login(request, body, "host", host_cookie)
 
     host = Depends(require_host)
+
+    def set_visualizer(body: dict) -> Response:
+        on, style = body.get("on"), body.get("style")
+        if (on is not None and not isinstance(on, bool)) or not party.set_visualizer(on, None if style is None else str(style)):
+            return JSONResponse({"error": "bad_visualizer"}, status_code=400)
+        return JSONResponse({"ok": True})
+
+    @app.post("/api/player/visualizer")
+    async def player_visualizer(request: Request, body: dict = Body(...)):
+        if not may_play(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return set_visualizer(body)
+
+    @app.post("/api/host/visualizer", dependencies=[host])
+    async def host_visualizer(body: dict = Body(...)):
+        return set_visualizer(body)
 
     @app.get("/api/host/state", dependencies=[host])
     async def host_state():

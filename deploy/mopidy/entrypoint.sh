@@ -42,5 +42,10 @@ fi
 if [ "$AUDIO_OUTPUT" = browser ]; then
   python3 /usr/local/bin/loudness.py "$MOPIDY_DIR/cache/youtube" "${STATUS_DIR:-/var/lib/pauliste-status}/loudness" >&2 &
 fi
+# Music videos for the visualizer, on the first deck only (CLIPS_MB: folder size, 0 = none).
+: "${CLIPS_MB:=300}"
+if [ "$AUDIO_OUTPUT" = browser ] && [ "${PAULISTE_DECK:-a}" = a ] && [ "$CLIPS_MB" != 0 ]; then
+  python3 /usr/local/bin/clips.py "${STATUS_DIR:-/var/lib/pauliste-status}/clips" "$CLIPS_MB" >&2 &
+fi
 # Mopidy runs under a watch that tells Pauliste about expired YouTube cookies.
 exec python3 "${LOGWATCH:-/usr/local/bin/logwatch.py}" mopidy --config "$MOPIDY_DIR/mopidy.conf"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from dataclasses import replace
 
 from .models import Track
 
@@ -50,9 +51,16 @@ def _words(s: str) -> list[str]:
     return out
 
 
+def _bare(title: str) -> str:
+    """Without what is in brackets, brackets inside brackets included."""
+    while (less := re.sub(r"\([^()\[\]]*\)|\[[^()\[\]]*\]", " ", title)) != title:
+        title = less
+    return title
+
+
 def _core(title: str) -> set[str]:
     """Words of the title without « (feat. …) », « [Radio Edit] » or « - Remastered »."""
-    return set(_words(re.sub(r"[(\[].*?[)\]]| - .*$", " ", title))) or set(_words(title))
+    return set(_words(re.sub(r" - .*$", " ", _bare(title)))) or set(_words(title))
 
 
 def _version(title: str) -> set[str]:
@@ -108,10 +116,17 @@ def _is(song: Track, other: Track) -> bool:
     if version:  # two remixes only differ inside the brackets
         title, rest = set(_words(song.title)), set(_words(other.title))
     else:
-        title, rest = _core(song.title), set(_words(re.sub(r"[(\[].*?[)\]]| - remaster.*$", " ", other.title, flags=re.I)))
+        title, rest = _core(song.title), set(_words(re.sub(r" - remaster.*$", " ", _bare(other.title), flags=re.I)))
     return title <= rest and not rest - title - artist - VIDEO_WORDS
 
 
 def same_song(a: Track, b: Track) -> bool:
     """Same song and version, whatever the source or the video."""
     return _is(a, b) or _is(b, a)
+
+
+def official_clip(wanted: Track, candidates: list[Track]) -> Track | None:
+    """The official video of this very version, whatever its length: a clip often has its own edit."""
+    track, version = replace(wanted, duration_ms=None), _version(wanted.title)
+    found = [c for c in candidates if _version(c.title) == version and (same_song(track, c) or best_match(track, [c]))]
+    return next((c for c in found if c.uri == wanted.uri), found[0] if found else None)

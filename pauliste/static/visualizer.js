@@ -1,0 +1,363 @@
+"use strict";
+/* Visualizer of the TV screen: the clip of the track, or its cover, turned into moving pictures.
+ *
+ * Shown over the theme, which stays as it is underneath. The clip is not in time with the music and does
+ * not try to be: its shots change on the beat, so nobody can tell. One video plays while the other waits
+ * on the next shot, which makes the cuts immediate. */
+const VISU = (() => {
+  const STYLES = ["cuts", "kaleido", "leds"];
+  const MIN_CUT_S = 1.4, MAX_CUT_S = 7; // never a strobe, never a frozen shot
+  const KICK = 0.07, WIDTH = 1280, BIG_TITLE_MS = 8000;
+
+  const VS = `#version 300 es
+in vec2 p; out vec2 uv; void main() { uv = p * .5 + .5; gl_Position = vec4(p, 0, 1); }`;
+  const FS = `#version 300 es
+precision highp float;
+in vec2 uv; out vec4 o;
+uniform sampler2D src, prev, spec;
+uniform vec2 res, size; uniform vec3 view; // view: centre and width of the part of the picture shown
+uniform float bars, t, bass, energy, hit, seed; uniform int style;
+#define PI 3.14159265
+vec2 cover(vec2 u) { float a = (res.x / res.y) / (size.x / size.y); u -= .5; if (a > 1.) u.y /= a; else u.x *= a; return u; }
+vec3 pic(vec2 u) {
+  u = cover(u) * view.z + view.xy; u = 1. - abs(1. - mod(u, 2.)); // mirrored past its edges
+  return texture(src, vec2(u.x, bars + (1. - u.y) * (1. - 2. * bars))).rgb;
+}
+float lum(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
+vec3 hue(float h) { return .5 + .5 * cos(2. * PI * (h + vec3(0., .33, .67))); }
+float band(float x) { return texture(spec, vec2(clamp(x, 0., 1.), .5)).r; }
+void main() {
+  float ar = res.x / res.y; vec2 c = uv - .5; vec3 col;
+  if (style == 0) { // cuts: the shots, recoloured; zoom and split colours on the bass
+    float a = .02 * sin(t * .4 + seed * 6.);
+    vec2 q = mat2(cos(a), -sin(a), sin(a), cos(a)) * (c * vec2(ar, 1.)) / vec2(ar, 1.);
+    q = q * (1. - .05 * bass - .10 * hit) * .94 + .5; vec2 s = c * (.012 * bass + .05 * hit);
+    col = vec3(pic(q + s).r, pic(q).g, pic(q - s).b);
+    vec3 tint = mix(hue(seed + .55), hue(seed + .05), smoothstep(.1, .9, lum(col)));
+    col = mix(col, lum(col) * tint * 1.7, .45); col = pow(col, vec3(1.12)) * 1.15;
+    col = max(col, texture(prev, .5 + c * .985).rgb * (.78 * hit));
+  } else if (style == 1) { // kaleidoscope, with trails
+    vec2 q = c * vec2(ar, 1.); float r = length(q), a = atan(q.y, q.x) + t * .05, w = 2. * PI / (6. + 2. * floor(seed * 3.));
+    a = abs(mod(a, w) - w * .5); float k = r * (.9 - .18 * bass);
+    col = pic(vec2(cos(a), sin(a)) * k + vec2(.5 + .12 * sin(t * .11), .5 + .12 * cos(t * .13)));
+    col = mix(vec3(lum(col)), col, 1.6) * 1.2;
+    col += hue(k * 1.2 - t * .06 + seed) * band(k * 1.1) * .45 * smoothstep(.05, .5, k);
+    col = mix(max(col, texture(prev, .5 + c * (.975 - .02 * bass)).rgb * .93), col, .35);
+  } else { // LED wall: the spectrum lights its columns
+    vec2 g = vec2(64., floor(64. / ar)), f = fract(uv * g) - .5, m = (floor(uv * g) + .5) / g;
+    vec3 v = pic((m - .5) * (1. - .06 * bass) + .5); float l = lum(v), b = band(abs(m.x - .5) * 2.);
+    v = pow(max(mix(vec3(l), v, 1.5), 0.), vec3(.85)) * (.75 + .35 * energy);
+    v += smoothstep(b * 1.05 + .04, b * 1.05 - .04, m.y) * hue(seed + m.y * .35 + .6) * (.12 + .55 * l);
+    float rad = .20 + .27 * sqrt(clamp(lum(v), 0., 1.)) + .05 * hit;
+    col = v * smoothstep(rad + .06, rad - .06, length(f)) * 1.35 + v * .10;
+    col = max(col, texture(prev, uv).rgb * .55);
+  }
+  o = vec4(clamp(col, 0., 1.), 1);
+}`;
+  const FINISH = `#version 300 es
+precision highp float; in vec2 uv; out vec4 o; uniform sampler2D img;
+void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q, q)) * (1. - .45 * smoothstep(.45, 0., uv.y)), 1); }`;
+
+  // ---- drawing ----------------------------------------------------------
+  class Painter {
+    constructor(canvas) {
+      const gl = this.gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
+      if (!gl) throw new Error("no webgl2");
+      this.canvas = canvas;
+      this.main = this._program(FS);
+      this.finish = this._program(FINISH);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      this.src = this._texture();
+      this.spec = this._texture();
+      this.buffers = [0, 1].map(() => ({ tex: this._texture(), fb: gl.createFramebuffer() }));
+      this.turn = 0;
+      this.resize();
+    }
+    _program(source) {
+      const gl = this.gl, p = gl.createProgram();
+      for (const [type, text] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, source]]) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, text);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || "shader");
+        gl.attachShader(p, s);
+      }
+      gl.bindAttribLocation(p, 0, "p");
+      gl.linkProgram(p);
+      const known = {};
+      return { p, u: (name) => (known[name] ??= gl.getUniformLocation(p, name)) };
+    }
+    _texture() {
+      const gl = this.gl, tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+      for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
+      return tex;
+    }
+    resize() { // 720p at most: the picture is transformed anyway, and the laptop stays quiet
+      const gl = this.gl, s = Math.min(1, WIDTH / Math.max(innerWidth, innerHeight, 1));
+      this.canvas.width = Math.max(1, Math.round(innerWidth * s));
+      this.canvas.height = Math.max(1, Math.round(innerHeight * s));
+      for (const b of this.buffers) {
+        gl.bindTexture(gl.TEXTURE_2D, b.tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.canvas.width, this.canvas.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, b.fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, b.tex, 0);
+      }
+    }
+    picture(source) {
+      const gl = this.gl;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.src);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, source);
+    }
+    draw({ style, size, view, spectrum, ...values }) {
+      const gl = this.gl, { width, height } = this.canvas, from = this.buffers[this.turn], to = this.buffers[this.turn = 1 - this.turn];
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.spec);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 64, 1, 0, gl.RED, gl.UNSIGNED_BYTE, spectrum);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.src);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, from.tex);
+      gl.viewport(0, 0, width, height);
+      gl.useProgram(this.main.p);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, to.fb);
+      ["src", "prev", "spec"].forEach((name, i) => gl.uniform1i(this.main.u(name), i));
+      gl.uniform1i(this.main.u("style"), style);
+      gl.uniform2f(this.main.u("res"), width, height);
+      gl.uniform2f(this.main.u("size"), ...size);
+      gl.uniform3f(this.main.u("view"), ...view);
+      for (const name in values) gl.uniform1f(this.main.u(name), values[name]);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.useProgram(this.finish.p);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D, to.tex);
+      gl.uniform1i(this.finish.u("img"), 1);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+  }
+
+  // ---- the clip: two videos on the same file, one shown, one waiting ---------
+  const small = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h }).getContext("2d", { willReadFrequently: true });
+  class Reel {
+    constructor(url) {
+      this.live = 0;
+      this.ready = false;
+      this.bars = 1; // black bars of the picture, as a part of its height
+      this.closed = false;
+      this.probe = small(16, 90);
+      this.videos = [0, 1].map(() => Object.assign(document.createElement("video"), { muted: true, playsInline: true, loop: true, preload: "auto", src: url }));
+    }
+    async open() {
+      await Promise.all(this.videos.map((v) => new Promise((ok, no) => {
+        if (v.readyState >= 2) ok();
+        v.addEventListener("loadeddata", ok, { once: true });
+        v.addEventListener("error", () => no(new Error("clip unreadable")), { once: true });
+      })));
+      await this.prepare();
+      this.cut();
+      return this;
+    }
+    get video() { return this.videos[this.live]; }
+    async prepare() {
+      this.ready = false;
+      const v = this.videos[1 - this.live];
+      for (let tries = 0; tries < 6; tries++) { // a dark shot: look for another one
+        const seeked = new Promise((ok) => v.addEventListener("seeked", ok, { once: true }));
+        v.currentTime = Math.min(8, v.duration / 4) + Math.random() * Math.max(1, v.duration - 24); // no opening title, no credits
+        await seeked;
+        if (this.closed) return;
+        if (!this._dark(v)) break;
+      }
+      this.ready = true;
+    }
+    _dark(v) {
+      this.probe.drawImage(v, 0, 0, 16, 90);
+      const d = this.probe.getImageData(0, 0, 16, 90).data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+      const black = (y) => { for (let i = y * 64; i < y * 64 + 64; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 60) return false; return true; };
+      let n = 0;
+      while (n < 30 && black(n) && black(89 - n)) n++;
+      if (n < 30) this.bars = Math.min(this.bars, n ? (n + 1) / 90 : 0);
+      return sum / (d.length / 4 * 765) < 0.08;
+    }
+    cut() {
+      if (!this.ready) return false;
+      const old = this.video;
+      this.live = 1 - this.live;
+      this.video.play().catch(() => {});
+      old.pause();
+      this.prepare();
+      return true;
+    }
+    play(on) {
+      if (on && this.video.paused) this.video.play().catch(() => {});
+      else if (!on && !this.video.paused) this.video.pause();
+    }
+    close() {
+      this.closed = true;
+      for (const v of this.videos) { v.pause(); v.removeAttribute("src"); v.load(); }
+    }
+  }
+
+  // ---- what is shown ------------------------------------------------------
+  let on = false, painter = null, broken = false, box, canvas;
+  let shown = null;  // {key, reel} or {key, image, size}
+  let track, wantedKey = null, style = 0, turn = Math.floor(Math.random() * 3);
+  let bass = 0, slow = 0, hit = 0, seed = Math.random(), lastCut = 0, last = 0, view = [.5, .5, 1], bigTimer;
+  const spectrum = new Uint8Array(64);
+  const files = new Map(); // clip id -> Promise of a local address: free to move in, without the network
+
+  function clipFile(id) {
+    if (!files.has(id)) {
+      const got = fetch("/api/clip/" + id).then((r) => { if (!r.ok) throw new Error("clip " + r.status); return r.blob(); }).then((b) => URL.createObjectURL(b));
+      got.catch(() => files.delete(id));
+      files.set(id, got);
+    }
+    return files.get(id);
+  }
+  function forget(keep) {
+    for (const [id, got] of files) if (!keep.includes(id)) { files.delete(id); got.then((url) => URL.revokeObjectURL(url), () => {}); }
+  }
+
+  function loadImage(url) {
+    return new Promise((ok, no) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous"; // without it WebGL may not read the picture
+      img.onload = () => ok(img);
+      img.onerror = () => no(new Error("cover unreadable"));
+      img.src = url;
+    });
+  }
+
+  function show(next) {
+    if (shown && shown.reel) shown.reel.close();
+    shown = next;
+    if (next.image) painter.picture(next.image);
+    lastCut = 0; // a new shot at once
+  }
+
+  async function want(key, load) {
+    if (wantedKey === key) return;
+    wantedKey = key;
+    try {
+      const next = await load();
+      if (wantedKey === key && on && painter) show({ key, ...next });
+      else if (next.reel) next.reel.close();
+    } catch (e) {
+      console.warn(e);
+      if (wantedKey === key) wantedKey = null; // tried again with the next state
+    }
+  }
+  const cover = (t) => want("cover " + (t ? t.id : ""), async () => {
+    const image = await (t && t.image ? loadImage(t.image) : Promise.reject()).catch(() => loadImage("/static/icon-512.png"));
+    return { image, size: [image.naturalWidth || 512, image.naturalHeight || 512] };
+  });
+
+  function update(s) {
+    if (!on || !painter) return;
+    const t = s.now_playing, id = t ? t.id : null;
+    if (id !== track) {
+      track = id;
+      turn = (turn + 1) % STYLES.length;
+      box.classList.add("big");
+      clearTimeout(bigTimer);
+      bigTimer = setTimeout(() => box.classList.remove("big"), BIG_TITLE_MS);
+    }
+    box.querySelector(".title").textContent = t ? t.title : "Pauliste";
+    box.querySelector(".artist").textContent = t ? t.artist : tr("Scanne le code pour ajouter le premier titre");
+    const fixed = STYLES.indexOf(s.visualizer.style);
+    style = fixed >= 0 ? fixed : turn;
+    (s.clips || []).forEach((clip) => clipFile(clip).catch(() => {})); // the next one too: ready when its turn comes
+    if (s.clip) {
+      if (!shown || !String(shown.key).endsWith(" " + id)) if (wantedKey !== "clip " + id) cover(t); // while the clip loads
+      clipFile(s.clip).then((url) => { if (track === id) want("clip " + id, async () => ({ reel: await new Reel(url).open() })); }, () => {});
+    } else if (wantedKey !== "clip " + id) cover(t);
+    forget(s.clips || []);
+  }
+
+  function listen(viz, dt) { // the same bars as the themes; a kick is the bass well above its usual level
+    let low = 0;
+    const n = viz.target.length, k = Math.max(1, Math.round(n / 8));
+    for (let i = 0; i < k; i++) low += viz.target[i] / k;
+    const kick = low - slow;
+    slow += kick * Math.min(1, dt * 3);
+    bass += (Math.min(1, Math.max(0, kick * 5)) - bass) * Math.min(1, dt * 18);
+    const wide = bands(viz.levels, 64);
+    for (let i = 0; i < 64; i++) spectrum[i] = Math.max(0, Math.min(255, wide[i] * 255));
+    return kick > KICK;
+  }
+
+  function draw(viz, ms) {
+    if (!painter || !shown) return;
+    const now = ms / 1000, dt = Math.min(.1, now - last);
+    last = now;
+    const kick = listen(viz, dt), reel = shown.reel, since = now - lastCut;
+    const moving = viz.playing && !(state && state.paused_at != null);
+    hit *= Math.exp(-dt * 5);
+    if (moving && (since > MAX_CUT_S || (kick && since > MIN_CUT_S * (style === 1 ? 2.5 : 1)))) {
+      if (!reel || reel.cut()) {
+        seed = Math.random();
+        hit = lastCut ? 1 : 0;
+        lastCut = now;
+        const z = .45 + Math.random() * .45; // a cover: another part of it
+        view = reel ? [.5, .5, 1] : [z / 2 + Math.random() * (1 - z), z / 2 + Math.random() * (1 - z), z];
+      }
+    }
+    let size = shown.size, bars = 0;
+    if (reel) {
+      reel.play(moving);
+      const v = reel.video;
+      if (v.readyState >= 2) painter.picture(v);
+      bars = reel.bars > .3 ? 0 : reel.bars;
+      size = [v.videoWidth || 16, (v.videoHeight || 9) * (1 - 2 * bars)];
+    } else if (moving) view[2] *= 1 - .02 * dt; // slowly closer
+    painter.draw({ style, size, view, spectrum, bars, t: now % 3600, bass, energy: viz.energy, hit, seed });
+  }
+
+  function build() {
+    canvas = box.querySelector("canvas");
+    const fresh = canvas.cloneNode(); // a lost context never comes back on the same canvas
+    canvas.replaceWith(fresh);
+    canvas = fresh;
+    painter = new Painter(canvas);
+    canvas.addEventListener("webglcontextlost", () => {
+      close();
+      setTimeout(() => { if (on) start(); }, 2000);
+    });
+  }
+  function start() {
+    try { build(); } catch (e) {
+      console.error(e);
+      broken = true;
+      set(false);
+      return;
+    }
+    if (state) update(state);
+  }
+  function close() {
+    if (shown && shown.reel) shown.reel.close();
+    painter = shown = wantedKey = null;
+    track = undefined;
+    forget([]);
+  }
+
+  function set(wanted) {
+    wanted = wanted && !broken;
+    if (wanted === on) return;
+    on = wanted;
+    box = document.getElementById("visu");
+    box.hidden = !on;
+    document.body.classList.toggle("visu", on);
+    if (on) start(); else close();
+  }
+
+  addEventListener("resize", () => { if (painter) painter.resize(); });
+  return { set, update, draw, get on() { return on; }, get broken() { return broken; },
+           get info() { return { style: STYLES[style], source: shown && shown.key, bars: shown && shown.reel && shown.reel.bars }; } };
+})();

@@ -188,3 +188,11 @@ def test_numbers_in_artist_names():
     assert best_match(pilots, [yt("Stressed Out", "21 Pilots", 200)])
     assert same_song(pilots, yt("Twenty One Pilots - Stressed Out (Official Video)", "Some channel", 200))
     assert same_song(sp("Drag Me Down", "One Direction", 200), yt("Drag Me Down", "OneDirectionVEVO", 200))
+
+
+def test_brackets_inside_brackets():
+    """The real title of a clip."""
+    found = yt("FIRESTARTER (feat. MIYEON, 소연 (SOYEON), Sophie Powers & Mimi Webb)", "K/DA", 187)
+    wanted = sp("FIRESTARTER", "K/DA", 187)
+    assert best_match(wanted, [found]) == found and same_song(wanted, found)
+    assert best_match(sp("Song (unclosed", "X", 100), [yt("Song (unclosed", "X", 100)])

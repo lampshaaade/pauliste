@@ -85,7 +85,8 @@ function frame(t) {
     const pct = viz.duration ? (100 * viz.elapsed / viz.duration).toFixed(2) + "%" : "0%";
     document.querySelectorAll('[data-f="progress"]').forEach((el) => { el.style.width = pct; });
   }
-  if (theme && theme.draw) {
+  if (VISU.on) VISU.draw(viz, t);
+  else if (theme && theme.draw) {
     ctx.save();
     theme.draw(ctx, canvas.width, canvas.height, viz, t);
     ctx.restore();
@@ -138,6 +139,7 @@ function render(s) {
   $("radio").hidden = !s.radio;
   frame.lastTimer = null;
   if (theme.onState) theme.onState(s);
+  if (!RADIO) renderVisu(s);
   if (RADIO) {
     if (!t) fill("artist", (el) => { el.textContent = ""; }); // some themes invite to scan the code
     renderTuner();
@@ -151,7 +153,41 @@ function startScreen() {
   listenSpectrum(true);
   requestAnimationFrame(frame);
   setInterval(() => { showDue(); if (RADIO) renderLive(); }, 500); // hidden page: no frames, but the lock screen follows
-  if (RADIO) offerRadio(); else offerSound();
+  if (RADIO) offerRadio(); else { offerSound(); offerVisu(); }
+}
+
+// ---- visualizer, in place of the theme: a click here, the V key, or the host's page ----------
+let visuHere = null; // chosen on this screen alone, when it may not change it for the party
+let visuServer = null;
+function renderVisu(s) {
+  if (s.visualizer.on !== visuServer) { visuServer = s.visualizer.on; visuHere = null; } // the host's page has the last word
+  const on = visuHere ?? s.visualizer.on;
+  VISU.set(on);
+  document.body.classList.toggle("visu", VISU.on); // a change of theme clears the classes
+  VISU.update(s);
+  $("visu-go").hidden = VISU.broken;
+  $("visu-go").textContent = VISU.on ? tr("Page classique (V)") : tr("Visualizer (V)");
+}
+async function toggleVisu() {
+  if (!state || VISU.broken) return;
+  const on = !VISU.on, before = visuHere;
+  renderVisu(state);
+  visuHere = on; // at once, without waiting for the server
+  renderVisu(state);
+  const r = await fetch("/api/player/visualizer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }) }).catch(() => null);
+  if (r && r.ok) { state.visualizer.on = on; coming.states.forEach((c) => { c.value.visualizer.on = on; }); visuHere = null; }
+  else if (!r) { visuHere = before; renderVisu(state); }
+}
+function offerVisu() {
+  const button = $("visu-go");
+  let t;
+  const near = () => { button.classList.remove("away"); clearTimeout(t); t = setTimeout(() => button.classList.add("away"), 3000); };
+  document.addEventListener("mousemove", near);
+  document.addEventListener("touchstart", near, { passive: true });
+  button.addEventListener("click", () => { toggleVisu(); button.blur(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key.toLowerCase() === "v" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && e.target.tagName !== "INPUT") toggleVisu();
+  });
 }
 
 let spectrum = null;

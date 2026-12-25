@@ -220,6 +220,12 @@ function render(s) {
   }
   if (document.activeElement !== sel) sel.value = s.theme;
 
+  $("visu").textContent = s.visualizer.on ? tr("Désactiver") : tr("Activer");
+  const vs = $("visu-style");
+  if (vs.options.length !== s.visual_styles.length) vs.innerHTML = s.visual_styles.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join("");
+  if (document.activeElement !== vs) vs.value = s.visualizer.style;
+  vs.classList.toggle("hidden", !s.visualizer.on);
+
   const radio = s.radio; // null: Mopidy plays on its own sound card
   $("f-radio").classList.toggle("hidden", !radio);
   if (radio) {
@@ -252,7 +258,7 @@ function renderFolds(s) {
   sum("f-fallback", fb ? trn(fb, "{n} playlist", "{n} playlists") : tr("Aucune"), !fb);
   $("f-sound").classList.toggle("hidden", !s.decks);
   sum("f-sound", st.fade_s ? tr("Fondu de {n} s", { n: st.fade_s }) : tr("Sans fondu"));
-  sum("f-screen", (s.themes.find((t) => t.id === s.theme) || {}).name || "");
+  sum("f-screen", s.visualizer.on ? tr("Visualizer") : (s.themes.find((t) => t.id === s.theme) || {}).name || "");
   sum("f-radio", s.radio ? $("radio-state").textContent : "");
   sum("f-alerts", s.alerts.length ? String(s.alerts.length) : tr("Rien à signaler"));
 }
@@ -274,6 +280,11 @@ async function act(path, body, okText) {
   refresh();
 }
 
+$("visu").addEventListener("click", () => {
+  const on = !state.visualizer.on;
+  act("/api/host/visualizer", { on }, on ? tr("Visualizer affiché sur l'écran") : tr("L'écran revient à son thème"));
+});
+$("visu-style").addEventListener("change", (e) => { act("/api/host/visualizer", { style: e.target.value }, tr("Style du visualizer changé")); e.target.blur(); });
 $("theme").addEventListener("change", (e) => act("/api/host/theme", { theme: e.target.value }, tr("Thème de l'écran changé")));
 
 document.addEventListener("click", (e) => {

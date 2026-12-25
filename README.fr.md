@@ -58,6 +58,8 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
 
 - Joue le son et affiche la pochette, le titre, qui l'a ajouté, la suite, le QR code et un spectre en direct.
 - Six thèmes au choix.
+- Un visualizer à un clic (ou touche `V`, ou depuis `/host`) : le clip officiel du titre, coupé au rythme et transformé, en
+  trois styles. Sans clip, la pochette passe par les mêmes effets.
 - Si le laptop se déconnecte, la musique se met en pause et reprend à son retour.
 
 ### Sources musicales
@@ -143,6 +145,7 @@ dans `pauliste.env`.
 | `SUBSONIC_URL`, `SUBSONIC_USER`, `SUBSONIC_PASSWORD` | **les deux** | vide | Serveur Subsonic, Navidrome ou gonic. `mopidy.env` pour la musique, `pauliste.env` pour les pochettes, les liens de partage et les avertissements. |
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | `mopidy.env` | vide | Identifiants Mopidy-Spotify ([à obtenir ici](https://mopidy.com/ext/spotify/#authentication)). |
 | `YOUTUBE_CACHE_MB` | `mopidy.env` | 250 | Cache YouTube par lecteur, en Mo (0 = sans limite). Les plus anciens téléchargements partent en premier ; ceux des 7 dernières heures restent. |
+| `CLIPS_MB` | `mopidy.env` | 300 | Clips gardés pour le visualizer, en Mo (0 = pochettes seulement). Téléchargés seulement quand il est allumé. |
 | `IOS_SHORTCUT_URL` | `pauliste.env` | vide | Raccourci iPhone pour partager depuis Spotify ou Deezer, voir [docs/ios-shortcut.md](docs/ios-shortcut.md). |
 
 ### Compte YouTube (facultatif)

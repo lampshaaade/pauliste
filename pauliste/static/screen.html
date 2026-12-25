@@ -81,6 +81,24 @@
       body[data-volume] [data-f="queue"] li:nth-child(n+2) { display: none; }
       body.theme-pauliste[data-volume] #root .cover, body.theme-pauliste[data-volume] #root .art { width: 20vh; height: 20vh; }
     }
+    /* Visualizer: over the theme, which stays as it is underneath. */
+    body.visu #root, body.visu #viz { visibility: hidden; }
+    #visu { position: fixed; inset: 0; z-index: 2; background: #000; overflow: hidden; }
+    #visu canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #visu .text { position: absolute; left: 4vw; bottom: 6vh; max-width: 72vw; text-shadow: 0 .2vh 2vh rgba(0, 0, 0, .8); transform-origin: 0 100%;
+      transform: scale(.42); transition: transform 1.2s cubic-bezier(.2, .8, .2, 1); }
+    #visu.big .text { transform: none; }
+    #visu .title { font-size: 9vh; font-weight: 800; letter-spacing: -.02em; line-height: 1.04; display: -webkit-box; -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical; overflow: hidden; }
+    #visu .artist { font-size: 4.6vh; margin-top: 1.2vh; opacity: .88; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #visu .code { position: absolute; right: 3vw; top: 5vh; display: flex; align-items: center; gap: 1.6vh; font-size: 2vh; text-align: right;
+      text-shadow: 0 .1vh 1vh #000; }
+    #visu .code img { width: 13vh; height: 13vh; border-radius: 1vh; background: #fff; }
+    @media (max-aspect-ratio: 1/1) { #visu .code { display: none; } #visu .text { max-width: 92vw; } #visu .title { font-size: 11vw; } #visu .artist { font-size: 6vw; } }
+    @media (prefers-reduced-motion: reduce) { #visu .text { transition: none; } }
+    #visu-go { position: fixed; left: 1.2rem; top: 1.2rem; z-index: 9; padding: .6rem 1rem; border: 0; border-radius: .7rem;
+      background: rgba(0, 0, 0, .75); color: #fff; font: 600 1rem/1.2 system-ui, sans-serif; cursor: pointer; transition: opacity .3s; }
+    #visu-go.away:not(:focus-visible) { opacity: 0; pointer-events: none; }
     [hidden] { display: none !important; }
   </style>
   <style id="theme-style"></style>
@@ -88,6 +106,12 @@
 <body>
 <div id="root"></div>
 <canvas id="viz"></canvas>
+<div id="visu" hidden>
+  <canvas></canvas>
+  <div class="text"><div class="title"></div><div class="artist"></div></div>
+  <div class="code"><span>Ajoute un titre<br>scanne ici</span><img src="/qr.svg" alt="QR code"></div>
+</div>
+<button id="visu-go" class="away" type="button" hidden></button>
 <div id="sound" hidden>
   <form>
     <p id="sound-text"></p>
@@ -117,6 +141,7 @@
 </div>
 <script src="/i18n.js"></script>
 <script src="/static/screen.js"></script>
+<script src="/static/visualizer.js"></script>
 <script src="/static/themes/neon.js"></script>
 <script src="/static/themes/retro.js"></script>
 <script src="/static/themes/vinyl.js"></script>

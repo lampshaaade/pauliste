@@ -57,6 +57,8 @@ FADE_MAX_S = 12.0
 THEMES = {"neon": "Néon", "retro": "Rétro 2000", "vinyl": "Vinyle", "synthwave": "Synthwave", "minimal": "Minimal",
           "pauliste": "Pauliste"}
 
+VISUAL_STYLES = {"auto": "En alternance", "cuts": "Coupes", "kaleido": "Kaléidoscope", "leds": "Mur de LED"}
+
 
 def _duplicate(a: Track, b: Track) -> bool:
     return bool({a.uri, a.origin} & {b.uri, b.origin} - {None}) or same_song(a, b)
@@ -91,6 +93,9 @@ class Party:
         self.player_connected: bool | None = None  # laptop playing the sound; None = Mopidy's own sound card
         self.closed = False
         self.theme = "neon"
+        self.visualizer = False  # the TV shows the clips, transformed, instead of its theme
+        self.visual_style = "auto"
+        self.clips: dict[str, str] = {}  # track URI -> its clip, ready to show (see clips.py)
         self.now_playing_since: float | None = None
         self.paused_at: float | None = None  # paused by the host
         self.fallback: list[dict] = []  # [{"uri", "name", "count", "image"}], chosen by the host
@@ -319,6 +324,19 @@ class Party:
         self._changed()
         return True
 
+    def set_visualizer(self, on: bool | None = None, style: str | None = None) -> bool:
+        if style is not None and style not in VISUAL_STYLES:
+            return False
+        self.visualizer = self.visualizer if on is None else bool(on)
+        self.visual_style = style or self.visual_style
+        self._changed()
+        return True
+
+    def set_clips(self, clips: dict[str, str]) -> None:
+        if clips != self.clips:
+            self.clips = clips
+            self._changed()
+
     def set_radio(self, on: bool) -> None:
         self.radio = on
         self._changed()
@@ -486,6 +504,9 @@ class Party:
             "queue": [self._view(i) for i in self.queue.ordered()[:PUBLIC_QUEUE_LEN]] + self._auto_view(),
             "closed": self.closed,
             "theme": self.theme,
+            "visualizer": {"on": self.visualizer, "style": self.visual_style},
+            "clip": self.clips.get(self.now_playing.track.uri) if self.now_playing else None,
+            "clips": sorted(self.clips.values()),  # the next one is loaded ahead
             "now_playing_since": self.now_playing_since,
             "paused_at": self.paused_at,
             "server_time": self.clock(),
@@ -515,6 +536,7 @@ class Party:
         state["fallback"] = [dict(f) for f in self.fallback]
         state["mopidy_ok"] = self.mopidy_ok
         state["themes"] = [{"id": k, "name": tr(v)} for k, v in THEMES.items()]
+        state["visual_styles"] = [{"id": k, "name": tr(v)} for k, v in VISUAL_STYLES.items()]
         state["settings"] = {
             "initial": self.tokens.initial,
             "refill_minutes": self.tokens.refill_seconds / 60,
@@ -578,6 +600,8 @@ class Party:
             "now_playing": self.now_playing.to_dict() if self.now_playing else None,
             "closed": self.closed,
             "theme": self.theme,
+            "visualizer": self.visualizer,
+            "visual_style": self.visual_style,
             "alerts": list(self.alerts),
             "fallback": [dict(f) for f in self.fallback],
             "fade_s": self.fade_s,
@@ -600,6 +624,8 @@ class Party:
         party.now_playing = QueueItem.from_dict(d["now_playing"]) if d.get("now_playing") else None
         party.closed = d.get("closed", False)
         party.theme = d.get("theme", "neon") if d.get("theme") in THEMES else "neon"
+        party.visualizer = bool(d.get("visualizer", False))
+        party.visual_style = d.get("visual_style") if d.get("visual_style") in VISUAL_STYLES else "auto"
         party.alerts = list(d.get("alerts", []))
         party.fallback = [{"image": None, **f} for f in d.get("fallback", [])]
         fade = d.get("fade_s", FADE_DEFAULT_S)

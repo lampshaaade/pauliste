@@ -56,6 +56,8 @@ The app speaks English and French: set `UI_LANG: en` in `compose.yml` (French is
 
 - Plays the sound and shows the cover, the title, who added it, what's next, the QR code and a live spectrum.
 - Six themes.
+- A visualizer, one click away (or the `V` key, or `/host`): the track's official clip cut on the beat and turned into
+  moving pictures, in three styles. Without a clip, the cover gets the same treatment.
 - If the laptop drops off, the music pauses and picks up when it comes back.
 - "Listen to the radio" plays the sound on that page too, on as many devices as you like (see [Radio](#radio)).
 
@@ -141,6 +143,7 @@ To try it on one machine without HTTPS, set `PUBLIC_URL=http://localhost:8000` a
 | `SUBSONIC_URL`, `SUBSONIC_USER`, `SUBSONIC_PASSWORD` | **both** | empty | Subsonic, Navidrome or gonic server. `mopidy.env` for the music, `pauliste.env` for covers, share links and warnings. |
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | `mopidy.env` | empty | Mopidy-Spotify credentials ([get them here](https://mopidy.com/ext/spotify/#authentication)). |
 | `YOUTUBE_CACHE_MB` | `mopidy.env` | 250 | YouTube cache per player, in MB (0 = no limit). The oldest downloads go first; the last 7 hours are always kept. |
+| `CLIPS_MB` | `mopidy.env` | 300 | Clips kept for the visualizer, in MB (0 = covers only). Downloaded only while it is on. |
 | `IOS_SHORTCUT_URL` | `pauliste.env` | empty | iPhone shortcut for sharing from Spotify or Deezer, see [docs/ios-shortcut.en.md](docs/ios-shortcut.en.md). |
 
 ### YouTube account (optional)

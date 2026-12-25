@@ -441,6 +441,18 @@
   "Les lecteurs redémarrent": "The players are restarting",
   "Redémarrer Pauliste ? Les pages sont coupées quelques secondes.": "Restart Pauliste? Pages are cut off for a few seconds.",
   "Pauliste redémarre": "Pauliste is restarting",
-  "Pas de réponse du lecteur {n} : son image est-elle à jour ? Sinon, redémarre son conteneur.": "No answer from player {n}: is its image up to date? If it is, restart its container."
+  "Pas de réponse du lecteur {n} : son image est-elle à jour ? Sinon, redémarre son conteneur.": "No answer from player {n}: is its image up to date? If it is, restart its container.",
+  "En alternance": "Taking turns",
+  "Coupes": "Cuts",
+  "Kaléidoscope": "Kaleidoscope",
+  "Mur de LED": "LED wall",
+  "Visualizer": "Visualizer",
+  "le clip ou la pochette, transformés au rythme de la musique": "the clip or the cover, transformed to the rhythm of the music",
+  "Style du visualizer": "Visualizer style",
+  "Page classique (V)": "Classic page (V)",
+  "Visualizer (V)": "Visualizer (V)",
+  "Visualizer affiché sur l'écran": "Visualizer shown on the screen",
+  "L'écran revient à son thème": "The screen is back to its theme",
+  "Style du visualizer changé": "Visualizer style changed"
  }
 }
