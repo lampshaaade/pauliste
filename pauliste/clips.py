@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .match import official_clip
+from .match import official_clips
 from .models import Track
 from .party import Party
 
@@ -25,6 +25,7 @@ PORT = 6678
 EVERY_S = 2
 RETRY_S = 60
 KNOWN = 500
+TRIES = 4  # videos tried for a track
 VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
@@ -33,7 +34,7 @@ class Clips:
         self.party, self.http, self.clock = party, http, clock
         self.base = f"http://{urlsplit(mopidy_url).hostname}:{PORT}"
         self.folder = Path(folder)
-        self._ids: OrderedDict[str, str | None] = OrderedDict()  # track URI -> its clip, None: it has none
+        self._ids: OrderedDict[str, list[str]] = OrderedDict()  # track URI -> its possible clips, best first
         self._later: dict[str, float] = {}  # track URI -> not asked again before
 
     def file(self, video_id: str) -> Path | None:
@@ -63,28 +64,33 @@ class Clips:
     async def _ready(self, track: Track) -> str | None:
         """The track's clip once it is downloaded."""
         if track.uri in self._ids:
-            video = self._ids[track.uri]
-            if video is None or self.file(video):
-                return video
+            videos = self._ids[track.uri]
+            if not videos:
+                return None
+            if self.file(videos[0]):
+                return videos[0]
         if self.clock() < self._later.get(track.uri, 0):
             return None
         self._later.pop(track.uri, None)
         if track.uri not in self._ids:
             r = await self.http.get(self.base + "/search", params={"q": f"{track.artist} {track.title}".strip()}, timeout=20)
             r.raise_for_status()
-            found = official_clip(track, [
+            found = official_clips(track, [
                 Track(f"youtube:video:{c['id']}", c["title"], (c["artists"] or [""])[0], "youtube", artists=tuple(c["artists"]))
                 for c in r.json()])
-            self._ids[track.uri] = found.uri.rsplit(":", 1)[1] if found else None
+            self._ids[track.uri] = [c.uri.rsplit(":", 1)[1] for c in found[:TRIES]]
             while len(self._ids) > KNOWN:
                 self._ids.popitem(last=False)
-        video = self._ids[track.uri]
-        if video is None:
+        videos = self._ids[track.uri]
+        if not videos:
             return None
+        video = videos[0]
         r = await self.http.post(self.base + "/fetch", params={"id": video}, timeout=10)
         r.raise_for_status()
         state = r.json()["state"]
-        if state in ("failed", "blocked"):
+        if state == "still" or (state == "failed" and len(videos) > 1):
+            videos.pop(0)  # only a cover, or unreadable: the next one is asked at the next tick
+        elif state in ("failed", "blocked"):
             self._later[track.uri] = self.clock() + RETRY_S
         return video if state == "ready" and self.file(video) else None
 

@@ -18,7 +18,10 @@ VERSION_WORDS = {
     "sped", "slowed", "nightcore", "lullaby", "8d", "extended", "reprise", "demo", "mixx",
 }
 
-VIDEO_WORDS = {"official", "officiel", "officielle", "music", "video", "audio", "clip", "lyrics", "lyric", "paroles", "hd", "hq", "4k"}
+EDITION_WORDS = {"remaster", "remastered", "version", "edit", "mix", "mono", "stereo", "radio", "single", "edition"}
+VIDEO_WORDS = {"official", "officiel", "officielle", "music", "video", "audio", "clip", "lyrics", "lyric", "paroles", "hd", "hq", "4k",
+               "visualizer", "visualiser"}
+PLAIN_WORDS = {"audio", "lyrics", "lyric", "paroles", "visualizer", "visualiser"}  # little to see: taken last
 
 
 # French and English. Not « un », « une »: mostly articles (« Un autre monde »)
@@ -58,8 +61,14 @@ def _bare(title: str) -> str:
     return title
 
 
-def _core(title: str) -> set[str]:
-    """Words of the title without « (feat. …) », « [Radio Edit] » or « - Remastered »."""
+def _core(title: str, credits=()) -> set[str]:
+    """Words of the title without « (feat. …) », « [Radio Edit] » or « - Remastered », nor the
+    artist YouTube videos often start with: « ABBA - Dancing Queen »."""
+    artist, dash, song = _bare(title).partition(" - ")
+    words = set(_words(song))
+    # « Iron Maiden - 2015 Remaster » is the song Iron Maiden
+    if dash and words and not words & (VERSION_WORDS | EDITION_WORDS) and set() < set(_words(artist)) <= set(_words(" ".join(credits))):
+        title = song
     return set(_words(re.sub(r" - .*$", " ", _bare(title)))) or set(_words(title))
 
 
@@ -83,11 +92,12 @@ def _own_channel(song: Track, other: Track) -> bool:
 
 def best_match(wanted: Track, candidates: list[Track]) -> Track | None:
     """Best of the candidates (in YouTube order), None if none is reliable."""
-    title, version = _core(wanted.title), _version(wanted.title)
+    version = _version(wanted.title)
     has_artist = bool(_words(" ".join(wanted.credits)))
     ranked = []
     for rank, c in enumerate(candidates):
-        other = _core(c.title)
+        names = (*wanted.credits, *c.credits)
+        title, other = _core(wanted.title, names), _core(c.title, names)
         if not title or not other or len(title & other) / max(len(title), len(other)) < MIN_TITLE:
             continue
         if any(w.isdigit() for w in title ^ other):  # « Part 1 » is not « Part 2 »
@@ -116,7 +126,7 @@ def _is(song: Track, other: Track) -> bool:
     if version:  # two remixes only differ inside the brackets
         title, rest = set(_words(song.title)), set(_words(other.title))
     else:
-        title, rest = _core(song.title), set(_words(re.sub(r" - remaster.*$", " ", _bare(other.title), flags=re.I)))
+        title, rest = _core(song.title, (*song.credits, *other.credits)), set(_words(re.sub(r" - remaster.*$", " ", _bare(other.title), flags=re.I)))
     return title <= rest and not rest - title - artist - VIDEO_WORDS
 
 
@@ -125,8 +135,16 @@ def same_song(a: Track, b: Track) -> bool:
     return _is(a, b) or _is(b, a)
 
 
-def official_clip(wanted: Track, candidates: list[Track]) -> Track | None:
-    """The official video of this very version, whatever its length: a clip often has its own edit."""
-    track, version = replace(wanted, duration_ms=None), _version(wanted.title)
-    found = [c for c in candidates if _version(c.title) == version and (same_song(track, c) or best_match(track, [c]))]
-    return next((c for c in found if c.uri == wanted.uri), found[0] if found else None)
+def official_clips(wanted: Track, candidates: list[Track]) -> list[Track]:
+    """The official videos of this song, best first, whatever their length: a clip often has its own edit.
+    Only the picture is used, so an extended version will do for want of another."""
+    def version(t: Track) -> set[str]:
+        return _version(t.title) - {"extended"}
+
+    def plain(t: Track) -> Track:
+        return replace(t, title=re.sub(r"\bextended\b", " ", t.title, flags=re.I), duration_ms=None)
+
+    found = [c for c in candidates if version(c) == version(wanted)
+             and (same_song(plain(wanted), plain(c)) or best_match(plain(wanted), [plain(c)]))]
+    return sorted(found, key=lambda c: (
+        c.uri != wanted.uri, _version(c.title) != _version(wanted.title), bool(PLAIN_WORDS & (set(_words(c.title)) - set(_words(wanted.title))))))

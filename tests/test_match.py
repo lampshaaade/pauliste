@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from pauliste.match import best_match, same_song
+from pauliste.match import best_match, official_clips, same_song
 from pauliste.models import Track
 
 
@@ -196,3 +196,31 @@ def test_brackets_inside_brackets():
     wanted = sp("FIRESTARTER", "K/DA", 187)
     assert best_match(wanted, [found]) == found and same_song(wanted, found)
     assert best_match(sp("Song (unclosed", "X", 100), [yt("Song (unclosed", "X", 100)])
+
+
+def test_artist_before_the_title_is_not_the_title():
+    """« Caribou - Can't Do Without You » was taken for « CARIBOU - Odessa »."""
+    song, other = yt("Can't Do Without You", "Caribou", 237), yt("CARIBOU - Odessa", "Caribou", 237)
+    for title in ("Caribou - Can't Do Without You", "CARIBOU - Can't Do Without You (Official Video)"):
+        wanted = sp(title, "Caribou", 237)
+        assert best_match(wanted, [other]) is None and best_match(wanted, [other, song]) == song
+        assert official_clips(wanted, [other, song]) == [song]
+    assert best_match(sp("Can't Do Without You", "Caribou", 237), [other]) is None
+
+
+def test_song_named_after_its_band():
+    for title in ("Iron Maiden - 2015 Remaster", "Iron Maiden - Remastered", "Iron Maiden"):
+        assert best_match(sp(title, "Iron Maiden", 237), [yt("The Trooper", "Iron Maiden", 237), yt("Iron Maiden", "Iron Maiden", 237)]).title == "Iron Maiden"
+
+
+def test_extended_clip_for_want_of_another():
+    song, live = sp("Hung Up", "Madonna", 237), yt("Madonna - Hung Up (Live at Coachella)", "Madonna", 237)
+    longer, plain = yt("Hung Up (SDP Extended Vocal)", "Madonna", 237), yt("Hung Up", "Madonna", 237)
+    assert official_clips(song, [live, longer]) == [longer]
+    assert official_clips(song, [longer, plain]) == [plain, longer]
+
+
+def test_lyrics_and_audio_videos_come_last():
+    song = sp("Get Lucky", "Daft Punk", 248)
+    audio, clip = yt("Get Lucky (Official Audio)", "Daft Punk", 248), yt("Get Lucky (Official Video)", "Daft Punk", 250)
+    assert official_clips(song, [audio, clip]) == [clip, audio]
