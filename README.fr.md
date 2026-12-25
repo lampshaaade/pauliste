@@ -59,7 +59,7 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
 - Joue le son et affiche la pochette, le titre, qui l'a ajouté, la suite, le QR code et un spectre en direct.
 - Six thèmes au choix.
 - Un visualizer à un clic (ou touche `V`, ou depuis `/host`) : le clip officiel du titre, coupé au rythme et transformé, en
-  trois styles. Sans clip, la pochette passe par les mêmes effets.
+  trois styles (deux alternent, le mur de LED se choisit dans `/host`). Sans clip, la pochette passe par les mêmes effets.
 - Si le laptop se déconnecte, la musique se met en pause et reprend à son retour.
 
 ### Sources musicales

@@ -57,7 +57,7 @@ The app speaks English and French: set `UI_LANG: en` in `compose.yml` (French is
 - Plays the sound and shows the cover, the title, who added it, what's next, the QR code and a live spectrum.
 - Six themes.
 - A visualizer, one click away (or the `V` key, or `/host`): the track's official clip cut on the beat and turned into
-  moving pictures, in three styles. Without a clip, the cover gets the same treatment.
+  moving pictures, in three styles (two take turns, the LED wall is picked in `/host`). Without a clip, the cover gets the same treatment.
 - If the laptop drops off, the music pauses and picks up when it comes back.
 - "Listen to the radio" plays the sound on that page too, on as many devices as you like (see [Radio](#radio)).
 

@@ -6,6 +6,7 @@
  * on the next shot, which makes the cuts immediate. */
 const VISU = (() => {
   const STYLES = ["cuts", "kaleido", "leds"];
+  const TURNS = 2; // the first ones take turns; the LED wall only shows when the host picks it
   const MIN_CUT_S = 1.4, MAX_CUT_S = 7; // never a strobe, never a frozen shot
   const KICK = 0.07, WIDTH = 1280, BIG_TITLE_MS = 8000;
 
@@ -38,11 +39,11 @@ void main() {
     col = max(col, texture(prev, .5 + c * .985).rgb * (.78 * hit));
   } else if (style == 1) { // kaleidoscope, with trails
     vec2 q = c * vec2(ar, 1.); float r = length(q), a = atan(q.y, q.x) + t * .05, w = 2. * PI / (6. + 2. * floor(seed * 3.));
-    a = abs(mod(a, w) - w * .5); float k = r * (.9 - .18 * bass);
+    a = abs(mod(a, w) - w * .5); float k = r * (.9 - .15 * bass);
     col = pic(vec2(cos(a), sin(a)) * k + vec2(.5 + .12 * sin(t * .11), .5 + .12 * cos(t * .13)));
     col = mix(vec3(lum(col)), col, 1.6) * 1.2;
     col += hue(k * 1.2 - t * .06 + seed) * band(k * 1.1) * .45 * smoothstep(.05, .5, k);
-    col = mix(max(col, texture(prev, .5 + c * (.975 - .02 * bass)).rgb * .93), col, .35);
+    col = mix(max(col, texture(prev, .5 + c * .982).rgb * .93), col, .35);
   } else { // LED wall: the spectrum lights its columns
     vec2 g = vec2(64., floor(64. / ar)), f = fract(uv * g) - .5, m = (floor(uv * g) + .5) / g;
     vec3 v = pic((m - .5) * (1. - .06 * bass) + .5); float l = lum(v), b = band(abs(m.x - .5) * 2.);
@@ -208,8 +209,8 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
   // ---- what is shown ------------------------------------------------------
   let on = false, painter = null, broken = false, box, canvas;
   let shown = null;  // {key, reel} or {key, image, size}
-  let track, wantedKey = null, style = 0, turn = Math.floor(Math.random() * 3);
-  let bass = 0, slow = 0, hit = 0, seed = Math.random(), lastCut = 0, last = 0, view = [.5, .5, 1], bigTimer;
+  let track, wantedKey = null, style = 0, turn = Math.floor(Math.random() * TURNS);
+  let bass = 0, calm = 0, slow = 0, hit = 0, seed = Math.random(), lastCut = 0, last = 0, view = [.5, .5, 1], bigTimer;
   const spectrum = new Uint8Array(64);
   const files = new Map(); // clip id -> Promise of a local address: free to move in, without the network
 
@@ -264,7 +265,7 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
     const t = s.now_playing, id = t ? t.id : null;
     if (id !== track) {
       track = id;
-      turn = (turn + 1) % STYLES.length;
+      turn = (turn + 1) % TURNS;
       box.classList.add("big");
       clearTimeout(bigTimer);
       bigTimer = setTimeout(() => box.classList.remove("big"), BIG_TITLE_MS);
@@ -288,6 +289,7 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
     const kick = low - slow;
     slow += kick * Math.min(1, dt * 3);
     bass += (Math.min(1, Math.max(0, kick * 5)) - bass) * Math.min(1, dt * 18);
+    calm += (bass - calm) * Math.min(1, dt * (bass > calm ? 4 : 1.5)); // breathes, where bass strikes
     const wide = bands(viz.levels, 64);
     for (let i = 0; i < 64; i++) spectrum[i] = Math.max(0, Math.min(255, wide[i] * 255));
     return kick > KICK;
@@ -317,7 +319,7 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
       bars = reel.bars > .3 ? 0 : reel.bars;
       size = [v.videoWidth || 16, (v.videoHeight || 9) * (1 - 2 * bars)];
     } else if (moving) view[2] *= 1 - .02 * dt; // slowly closer
-    painter.draw({ style, size, view, spectrum, bars, t: now % 3600, bass, energy: viz.energy, hit, seed });
+    painter.draw({ style, size, view, spectrum, bars, t: now % 3600, bass: style === 1 ? calm : bass, energy: viz.energy, hit, seed });
   }
 
   function build() {
