@@ -33,6 +33,7 @@ async function api(path, body) {
   let data = {};
   try { data = await r.json(); } catch (_) { /* empty */ }
   if (r.status === 401) showLogin();
+  if (r.status === 503 && data.error === "asleep") location.reload(); // the standby page
   return { status: r.status, data };
 }
 
@@ -101,7 +102,7 @@ function renderPause() {
   const paused = state && state.paused_at != null;
   $("pause").querySelector("use").setAttribute("href", paused ? "#i-play" : "#i-pause");
   $("pause").querySelector("span").textContent = paused ? tr("Reprendre") : tr("Pause");
-  $("pause").disabled = !(state && state.now_playing);
+  $("pause").disabled = !(state && (state.now_playing || paused)); // back from standby with nothing playing
 }
 
 function minutes(s) { return `${Math.max(1, Math.ceil(s / 60))} min`; }
@@ -366,6 +367,14 @@ $("restart-players").addEventListener("click", () => restart("players",
   tr("Redémarrer les lecteurs ? La musique s'arrête le temps qu'ils reviennent."), tr("Les lecteurs redémarrent")));
 $("restart-app").addEventListener("click", () => restart("app",
   tr("Redémarrer Pauliste ? Les pages sont coupées quelques secondes."), tr("Pauliste redémarre")));
+$("sleep").addEventListener("click", async () => {
+  if (!confirm(tr("Mettre Pauliste en veille ? La musique s'arrête et plus personne n'a accès, jusqu'à ce que tu le rallumes ici."))) return;
+  $("sleep").disabled = true;
+  const { status, data } = await api("/api/host/sleep", {});
+  $("sleep").disabled = false;
+  if (status === 200) banner(tr("Pauliste se met en veille"), true);
+  else if (status !== 401) banner(data.error || tr("Erreur"), false);
+});
 $("volume").addEventListener("input", (e) => {
   $("vol-val").textContent = e.target.value;
   clearTimeout(volumeTimer);

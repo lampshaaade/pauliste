@@ -3,6 +3,10 @@
 set -e
 umask 077
 : "${MOPIDY_DIR:=/var/lib/mopidy}" "${MOPIDY_TEMPLATE:=/etc/mopidy/mopidy.conf.template}"
+# Put to sleep from the host page: nothing starts until it wakes everything up, then this script runs again.
+if [ -f "$MOPIDY_DIR/asleep" ]; then
+  exec python3 "${ASLEEP:-/usr/local/bin/asleep.py}" "$MOPIDY_DIR/asleep" "$0" "$@"
+fi
 : "${AUDIO_OUTPUT:=browser}" "${ALSA_DEVICE:=default}"
 # Each source is on only when it is configured: an empty Spotify or Subsonic section would stop Mopidy.
 [ -n "${SPOTIFY_CLIENT_ID:-}" ] && : "${SPOTIFY_ENABLED:=true}" || : "${SPOTIFY_ENABLED:=false}"

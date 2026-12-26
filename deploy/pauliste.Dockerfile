@@ -11,5 +11,6 @@ RUN uv sync --frozen --no-dev && useradd -m pauliste && mkdir -p /data && chown 
 USER pauliste
 VOLUME /data
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz')"
-CMD ["/app/.venv/bin/uvicorn", "pauliste.app:main", "--factory", "--host", "0.0.0.0", "--port", "8000", "--ws-per-message-deflate", "false"]
+# In standby (asleep.py) the check costs nothing.
+HEALTHCHECK --interval=30s --timeout=3s CMD test -f /data/asleep || python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz')"
+CMD ["/app/.venv/bin/python", "-m", "pauliste.asleep", "/app/.venv/bin/uvicorn", "pauliste.app:main", "--factory", "--host", "0.0.0.0", "--port", "8000", "--ws-per-message-deflate", "false"]

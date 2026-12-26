@@ -364,7 +364,7 @@ def test_logwatch_restarts_on_request(tmp_path, stubborn):
     try:
         lines = [p.stderr.readline(), p.stderr.readline()]
         port = int(next(x for x in lines if "control port" in x).split()[-1])
-        for method, path, status in (("GET", "/restart", 501), ("POST", "/other", 404), ("POST", "/restart", 200)):
+        for method, path, status in (("GET", "/restart", 404), ("POST", "/other", 404), ("POST", "/restart", 200)):
             c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             c.request(method, path)
             assert c.getresponse().status == status

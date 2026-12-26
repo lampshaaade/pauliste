@@ -15,6 +15,7 @@ import re
 import secrets
 import signal
 import threading
+import time
 from pathlib import Path
 from typing import AsyncIterator, Awaitable, Callable
 from urllib.parse import quote, unquote, urlencode, urlsplit
@@ -26,7 +27,7 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, WebSo
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import i18n
+from . import asleep, i18n
 from .art import ArtFinder, art_url
 from .exports import YouTubeMatcher, ids_key, known_ids, link_of, local_time, playlist_links, to_csv, to_text
 from .gerbeur import Gerbeur, GerbeurError
@@ -166,6 +167,7 @@ async def watch_listeners(radio: Radio, party: Party) -> None:
 
 
 PLAYER_CONTROL_PORT = 6679  # deploy/mopidy/logwatch.py
+WAKE_TRIES, WAKE_RETRY_S = 60, 2.0
 LEAVE_S = 4  # pages keep connections open: the server would wait for them for ever
 
 
@@ -178,12 +180,28 @@ def leave_process() -> None:
     os.kill(os.getpid(), signal.SIGTERM)
 
 
-async def restart_player(http: httpx.AsyncClient, mopidy_url: str) -> bool:
+async def ask_player(http: httpx.AsyncClient, mopidy_url: str, method: str, what: str) -> int | None:
+    """The status answered on the player's control port, None without an answer."""
     try:
-        r = await http.post(f"http://{urlsplit(mopidy_url).hostname}:{PLAYER_CONTROL_PORT}/restart", timeout=5)
-        return r.status_code == 200
+        r = await http.request(method, f"http://{urlsplit(mopidy_url).hostname}:{PLAYER_CONTROL_PORT}/{what}", timeout=5)
+        return r.status_code
     except httpx.HTTPError:
-        return False
+        return None
+
+
+async def wake_players(http: httpx.AsyncClient, urls: list[str]) -> None:
+    """At each start: a player left asleep comes back, the others do nothing."""
+    async def wake(url: str) -> None:
+        for _ in range(WAKE_TRIES):
+            if await ask_player(http, url, "POST", "wake") is not None:
+                return
+            await asyncio.sleep(WAKE_RETRY_S)
+
+    await asyncio.gather(*map(wake, urls))
+
+
+async def restart_player(http: httpx.AsyncClient, mopidy_url: str) -> bool:
+    return await ask_player(http, mopidy_url, "POST", "restart") == 200
 
 
 def create_app(
@@ -202,13 +220,14 @@ def create_app(
     i18n.set_lang(settings.ui_lang)
 
     def sign(value: str) -> str:
-        return hmac.new(settings.cookie_secret.encode(), value.encode(), hashlib.sha256).hexdigest()
+        return asleep.sign(settings.cookie_secret, value)
 
     party_cookie = sign("party:" + settings.party_code)
     host_cookie = sign("host:" + settings.host_pin)
     player_cookie = sign("player:" + settings.host_pin)  # sound only, never the host controls
     radio_key = sign("radio:" + settings.party_code)[:32]  # listening only; a new party code cancels old links
     radio_host = urlsplit(settings.radio_url).hostname if settings.radio_url else None
+    player_urls = [u for u in (settings.mopidy_url, settings.mopidy_url_b) if u]
     login_limit = RateLimiter(5, 60)
     code_limit = RateLimiter(10, 60)  # wrong party codes
 
@@ -226,7 +245,8 @@ def create_app(
     async def lifespan(app: FastAPI):
         tasks = []
         if start_player:
-            tasks.append(asyncio.create_task(player.run()))
+            app.state.playing = asyncio.create_task(player.run())
+            app.state.waker = asyncio.create_task(wake_players(party.resolver.http, player_urls))
             tasks.append(asyncio.create_task(health.run()))
             tasks.append(asyncio.create_task(clips.run()))
             if settings.spectrum_source and mixer is None:  # with two decks the mix feeds the spectrum
@@ -245,14 +265,16 @@ def create_app(
                 else:  # sound fed from elsewhere (the demo): silences still padded
                     tasks.append(asyncio.create_task(hub.pad_loop()))
         yield
-        for task in tasks:
-            task.cancel()
+        for task in (*tasks, app.state.playing, app.state.waker):
+            if task:
+                task.cancel()
         if publisher and publisher.task:
             publisher.task.cancel()  # run again, it goes on from there
         party.flush()  # the last grouped changes
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.health = health
+    app.state.playing = app.state.waker = None  # tasks that standby stops
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     def set_cookie(resp: Response, key: str, value: str, max_age: int = YEAR) -> None:
@@ -849,12 +871,45 @@ def create_app(
             return {"ok": True}
         if what != "players":
             return JSONResponse({"error": "bad_restart"}, status_code=400)
-        urls = [u for u in (settings.mopidy_url, settings.mopidy_url_b) if u]
-        done = await asyncio.gather(*(restart_player(party.resolver.http, u) for u in urls))
+        done = await asyncio.gather(*(restart_player(party.resolver.http, u) for u in player_urls))
         failed = [str(n) for n, ok in enumerate(done, 1) if not ok]
         if failed:
             return JSONResponse({"error": tr("Pas de réponse du lecteur {n} : son image est-elle à jour ? Sinon, redémarre son conteneur.",
                                              n=", ".join(failed))}, status_code=502)
+        return {"ok": True}
+
+    @app.post("/api/host/sleep", dependencies=[host])
+    async def host_sleep():
+        """Everything stops but three tiny servers waiting for the host (asleep.py). All or nothing."""
+        web, flag = party.resolver.http, asleep.flag_of(settings.data_dir)
+
+        async def refused(method: str, what: str) -> Response | None:
+            done = await asyncio.gather(*(ask_player(web, u, method, what) for u in player_urls))
+            failed = [str(n) for n, status in enumerate(done, 1) if status != 200]
+            return JSONResponse({"error": tr("Pas de mise en veille : le lecteur {n} ne répond pas, ou son image n'est pas à jour.",
+                                             n=", ".join(failed))}, status_code=502) if failed else None
+
+        if problem := await refused("GET", "asleep"):  # before touching anything
+            return problem
+        try:
+            flag.write_text(str(int(time.time())))
+        except OSError:
+            log.warning("cannot write %s", flag, exc_info=True)
+            return JSONResponse({"error": tr("Pas de mise en veille : le dossier des données est en lecture seule ou plein.")},
+                                status_code=500)
+        running = app.state.playing
+        for task in (running, app.state.waker):  # neither takes the players' silence for a failure, nor wakes them
+            if task:
+                task.cancel()
+        if problem := await refused("POST", "sleep"):
+            flag.unlink(missing_ok=True)
+            app.state.waker = asyncio.create_task(wake_players(web, player_urls))
+            if running:
+                app.state.playing = asyncio.create_task(player.run())
+            return problem
+        party.set_paused(True)  # the music waits for the host when everything is back
+        party.flush()
+        asyncio.get_running_loop().call_later(0.3, leave)  # the answer goes out first
         return {"ok": True}
 
     @app.post("/api/host/volume", dependencies=[host])

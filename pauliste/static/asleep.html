@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141415">
+  <meta name="robots" content="noindex">
+  <title>Pauliste</title>
+  <style>
+    body { font-family: system-ui; text-align: center; padding: 3em 1em; background: #141415; color: #fff }
+    form { display: grid; gap: .8em; max-width: 18em; margin: 1.5em auto }
+    input, button { font: inherit; padding: .8em; border-radius: .6em; border: 1px solid #444 }
+    input { background: #0f0f10; color: #fff; text-align: center }
+    button { font-weight: 600; border: 0; background: #fff; color: #141415 }
+    button:disabled { opacity: .5 }
+    .muted { color: #aaa }
+    [hidden] { display: none !important }
+  </style>
+</head>
+<body>
+<h1>🌙 Pauliste</h1>
+<p>Pauliste est en veille.</p>
+<section id="host" hidden>
+  <p class="muted" id="since" data-since="" hidden><span>Depuis</span> <time></time></p>
+  <form id="wake">
+    <input id="pin" type="password" inputmode="numeric" placeholder="PIN" autocomplete="current-password" hidden>
+    <button type="submit">Rallumer</button>
+  </form>
+  <div role="status">
+    <p data-say="ok" hidden>Pauliste se rallume…</p>
+    <p data-say="401" hidden>PIN incorrect.</p>
+    <p data-say="429" hidden>Trop d'essais, attends une minute.</p>
+    <p data-say="error" hidden>Pauliste ne répond pas, réessaie.</p>
+  </div>
+</section>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const say = (what) => document.querySelectorAll("[data-say]").forEach((p) => { p.hidden = p.dataset.say !== what; });
+const since = Number($("since").dataset.since);
+if (since) {
+  $("since").querySelector("time").textContent =
+    new Date(since * 1000).toLocaleString(document.documentElement.lang, { dateStyle: "medium", timeStyle: "short" });
+  $("since").hidden = false;
+}
+let waking = false;
+async function look() {
+  try {
+    const r = await fetch("/healthz", { cache: "no-store" });
+    if (r.ok && (await r.text()) !== "asleep") { location.reload(); return; }
+  } catch (_) { /* starting */ }
+  setTimeout(look, waking ? 1500 : 60000);
+}
+setTimeout(look, 60000);
+$("wake").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const button = $("wake").querySelector("button"), asked = !$("pin").hidden;
+  button.disabled = true;
+  let status = 0;
+  try {
+    status = (await fetch("/api/host/wake", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(asked ? { pin: $("pin").value } : {}),
+    })).status;
+  } catch (_) { /* no answer */ }
+  if (status === 200) { say("ok"); waking = true; setTimeout(look, 1500); return; }
+  button.disabled = false;
+  if (status === 401 && !asked) { say(""); $("pin").hidden = false; $("pin").focus(); return; }
+  say(status === 401 || status === 429 ? String(status) : "error");
+});
+</script>
+</body>
+</html>

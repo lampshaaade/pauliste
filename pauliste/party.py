@@ -601,6 +601,7 @@ class Party:
             "queue": self.queue.to_dict(),
             "now_playing": self.now_playing.to_dict() if self.now_playing else None,
             "closed": self.closed,
+            "paused": self.paused_at is not None,
             "theme": self.theme,
             "visualizer": self.visualizer,
             "visual_style": self.visual_style,
@@ -625,6 +626,7 @@ class Party:
         party._devices = dict(d["devices"])
         party.now_playing = QueueItem.from_dict(d["now_playing"]) if d.get("now_playing") else None
         party.closed = d.get("closed", False)
+        party.paused_at = party.clock() if d.get("paused") else None
         party.theme = d.get("theme", "neon") if d.get("theme") in THEMES else "neon"
         party.visualizer = bool(d.get("visualizer", False))
         party.visual_style = d.get("visual_style") if d.get("visual_style") in VISUAL_STYLES else "auto"

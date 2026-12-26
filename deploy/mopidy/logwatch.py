@@ -9,6 +9,7 @@ Starting again starts with a clean slate: new cookies mean a restart.
 
 POST /restart on $CONTROL_PORT (6679), reachable from Pauliste only like Mopidy itself, ends Mopidy and
 this process: Docker then starts the container again. It works even when Mopidy no longer answers.
+POST /sleep does the same after leaving $MOPIDY_DIR/asleep: the container then only waits (asleep.py).
 """
 
 import json
@@ -95,18 +96,36 @@ def _end(proc: subprocess.Popen) -> None:
     os._exit(1)  # not sys.exit: a download still running would keep the main thread reading
 
 
-def listen(address: tuple[str, int], proc: subprocess.Popen) -> None:
+def listen(address: tuple[str, int], proc: subprocess.Popen, flag: Path | None = None) -> None:
     class Handler(BaseHTTPRequestHandler):
         timeout = 5
 
-        def do_POST(self):
-            wanted = self.path == "/restart"
-            self.send_response(200 if wanted else 404)
+        def answer(self, status: int) -> None:
+            self.send_response(status)
             self.send_header("Content-Length", "0")
             self.end_headers()
-            if wanted:
-                print("logwatch: restart asked by the host", file=sys.stderr, flush=True)
-                threading.Thread(target=_end, args=(proc,), daemon=True).start()
+
+        def do_GET(self):  # /asleep: can this player be put to sleep?
+            self.answer(200 if self.path == "/asleep" and flag else 404)
+
+        def do_POST(self):
+            what = self.path[1:]
+            if what == "wake":  # awake already
+                self.answer(200)
+                return
+            if what == "sleep" and flag:
+                try:
+                    flag.touch()
+                except OSError as e:
+                    print(f"logwatch: cannot sleep: {e}", file=sys.stderr, flush=True)
+                    self.answer(500)
+                    return
+            elif what != "restart":
+                self.answer(404)
+                return
+            self.answer(200)
+            print(f"logwatch: {what} asked by the host", file=sys.stderr, flush=True)
+            threading.Thread(target=_end, args=(proc,), daemon=True).start()
 
         def log_message(self, *_):
             pass
@@ -120,10 +139,10 @@ def listen(address: tuple[str, int], proc: subprocess.Popen) -> None:
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
-def run(cmd: list[str], watch: Watch, control: tuple[str, int] | None = None) -> int:
+def run(cmd: list[str], watch: Watch, control: tuple[str, int] | None = None, flag: Path | None = None) -> int:
     proc = subprocess.Popen(cmd, stderr=subprocess.PIPE)
     if control:
-        listen(control, proc)
+        listen(control, proc, flag)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda s, _f: proc.send_signal(s))
     out = sys.stderr.buffer if hasattr(sys.stderr, "buffer") else None
@@ -140,4 +159,5 @@ def run(cmd: list[str], watch: Watch, control: tuple[str, int] | None = None) ->
 if __name__ == "__main__":
     status = Path(os.environ.get("STATUS_DIR", "/var/lib/pauliste-status"))
     sys.exit(run(sys.argv[1:], Watch(status / f"{os.environ.get('PAULISTE_DECK', 'deck')}.json"),
-                 control=("0.0.0.0", int(os.environ.get("CONTROL_PORT") or 6679))))
+                 control=("0.0.0.0", int(os.environ.get("CONTROL_PORT") or 6679)),
+                 flag=Path(os.environ.get("MOPIDY_DIR", "/var/lib/mopidy")) / "asleep"))

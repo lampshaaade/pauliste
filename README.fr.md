@@ -39,6 +39,8 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
 - Retirer un titre (le jeton est rendu), donner ou retirer des jetons, bloquer ou supprimer un invité, vider la liste des
   invités, fermer la soirée.
 - Redémarrer les lecteurs ou Pauliste lui-même si quelque chose reste bloqué : la file, les invités et les jetons sont gardés.
+- Mettre Pauliste en veille entre deux soirées : les lecteurs, les téléchargements et l'app s'arrêtent, et `/host` ne garde qu'un
+  bouton pour tout rallumer.
 - Les titres de plus de 10 minutes (mixes, albums entiers en une vidéo) attendent l'accord de l'hôte. La limite se règle.
 - Le même volume d'un titre à l'autre (il faut les deux lecteurs). Chacun est mesuré en entier
   avant de passer : une intro douce reste douce.
