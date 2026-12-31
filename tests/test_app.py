@@ -203,6 +203,16 @@ async def test_host_login_rate_limited(env):
     assert (await client.post("/api/host/login", json={"pin": "1234"})).status_code == 429
 
 
+async def test_wrong_pins_are_limited_from_all_addresses_together(env):
+    client, *_ = env
+    async def login(n, pin):
+        return (await client.post("/api/host/login", json={"pin": pin}, headers={"X-Forwarded-For": f"203.0.113.{n}"})).status_code
+    assert await login(0, "1234") == 200
+    assert [await login(n, "0000") for n in range(1, 21)] == [401] * 20
+    assert await login(99, "1234") == 429  # even the right one, from an address never seen
+    assert (await client.get("/api/host/state")).status_code == 200  # who was in stays in
+
+
 async def test_add_rate_limited_per_device(env):
     client, *_ = env
     await joined(client)

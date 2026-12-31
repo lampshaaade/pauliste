@@ -231,6 +231,7 @@ def create_app(
     radio_host = urlsplit(settings.radio_url).hostname if settings.radio_url else None
     player_urls = [u for u in (settings.mopidy_url, settings.mopidy_url_b) if u]
     login_limit = RateLimiter(5, 60)
+    wrong_pins = RateLimiter(20, 600)  # from everywhere together: many addresses do not make more guesses
     code_limit = RateLimiter(10, 60)  # wrong party codes
 
     def may_listen(value: str) -> bool:
@@ -868,9 +869,10 @@ def create_app(
             raise HTTPException(401, "PIN requis")
 
     def pin_login(request: Request, body: dict, cookie: str, value: str) -> Response:
-        if not login_limit.hit(client_ip(request)):
+        if not wrong_pins.allowed("all") or not login_limit.hit(client_ip(request)):
             return JSONResponse({"error": "slow_down"}, status_code=429)
         if not hmac.compare_digest(str(body.get("pin", "")).encode(), settings.host_pin.encode()):
+            wrong_pins.hit("all")
             return JSONResponse({"error": "bad_pin"}, status_code=401)
         resp = JSONResponse({"ok": True})
         set_cookie(resp, cookie, value)
