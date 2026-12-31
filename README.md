@@ -64,6 +64,8 @@ The app speaks English and French: set `UI_LANG: en` in `compose.yml` (French is
   shows the same pictures at the same time, without the sound (it asks for the PIN). On each of them, `V` goes from the
   theme to the visualizer and back, for that screen alone. `S` shows a test card on every screen, with the same timecode,
   and the beep where the music plays: enough to set picture and sound together.
+- Each screen has its own offset ("Options", or the arrows on the test card): films, clips and theme stay in time with the
+  music there, even with a slow projector.
 - If the laptop drops off, the music pauses and picks up when it comes back.
 - "Listen to the radio" plays the sound on that page too, on as many devices as you like (see [Radio](#radio)).
 

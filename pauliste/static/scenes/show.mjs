@@ -4,8 +4,10 @@
 import { Director, readFilms } from "./director.mjs";
 import { Films } from "./films.mjs";
 import { Stage, coverColours } from "./stage.mjs";
+import { Tempo } from "./tempo.mjs";
 
 const ALONE_S = 10;    // without orders for that long, a screen decides for itself
+const AHEAD_S = .9;    // a cut of the clip is told that long before
 const CLIP_WAIT_S = 5; // a clip that comes later than that waits for the next time
 const FFT = 2048, F_MIN = 40, F_MAX = 11000;
 
@@ -48,6 +50,9 @@ export class Show {
     this.link = link;
     if (!link.leading && link.cue && performance.now() - link.cue.at < 15000) this.pending = link.cue.order;
     page.visu.tell = (o) => { if (this.deciding && this.mode === "clip") this._send(o); };
+    page.visu.clock = () => this.now + this.offset;
+    this.pulse = new Tempo(); // of the music, under a clip
+    this.slow = 0; this.kickAt = this.cutAt = -Infinity;
     this.ready = this._films();
     this.started = performance.now() / 1000;
   }
@@ -63,7 +68,7 @@ export class Show {
       this.titles = new Map(plans.map((p) => [p.id, p.title]));
     }
     this.track = undefined;
-    if (this.state) this.update(this.state);
+    if (this.said) this.decide(this.said);
     if (this.pending) this.obey(this.pending);
     this.page.changed();
   }
@@ -79,7 +84,7 @@ export class Show {
     if (deciding === this.was) return;
     this.was = deciding;
     this.page.visu.obey(deciding ? null : this.visuOrder || null);
-    if (deciding) { this.track = undefined; if (this.state) this.update(this.state); }
+    if (deciding) { this.track = undefined; if (this.said) this.decide(this.said); }
   }
   obey(o) {
     this.pending = o;
@@ -129,17 +134,25 @@ export class Show {
     try { await image.decode(); stage.goal = coverColours(image); } catch { /* the colours before stay */ }
   }
 
-  /** The party, when its sound is heard here. */
+  _times(s) {
+    const t = s.now_playing, now = this.now, start = s.now_playing_since != null ? s.now_playing_since + this.page.delay() : now;
+    return { t, id: t ? t.id : "", now, start, end: t?.duration_ms ? start + t.duration_ms / 1000 : null };
+  }
+  /** The party, when it is to be shown here: the offset of this screen counts. */
   update(s) {
     this.state = s;
-    const t = s.now_playing, id = t ? t.id : "", now = this.now, lag = this.page.delay();
-    const start = s.now_playing_since != null ? s.now_playing_since + lag : now, end = t?.duration_ms ? start + t.duration_ms / 1000 : null;
+    const { t, id, start } = this._times(s);
     if (id !== this.shown) { this.shown = id; this._colours(); this._card(t, start); }
+  }
+  /** The party, when its sound is heard: what is decided then is for all the screens. */
+  decide(s) {
+    this.said = s;
     if (!this.deciding) return;
+    const { t, id, now, start, end } = this._times(s);
     const fresh = id !== this.track;
     if (fresh || (s.clip && this.mode === "scenes" && now - this.begun < CLIP_WAIT_S)) {
       const scenes = !s.clip && !!t && !!this.director && !this.broken;
-      if (fresh) this.begun = now;
+      if (fresh) { this.begun = this.cutAt = now; this.pulse = new Tempo(); }
       this.track = id;
       this._mode(scenes ? "scenes" : "clip");
       if (scenes) this.director.begin({ id, start: Math.min(start, now), end }, now);
@@ -182,11 +195,27 @@ export class Show {
     this.roles();
     if (sound?.ctx && (sound.node || sound.analyser)) { if (this.ear?.sound !== sound || this.ear.ctx !== sound.ctx) { this.ear?.close(); this.ear = new Ear(sound); } }
     else if (this.ear) { this.ear.close(); this.ear = null; }
-    if (this.mode !== "scenes") return false;
-    const heard = this.ear ? this.ear.bars() : bars;
-    if (this.deciding) this.director.hear(heard, now + (this.ear?.ctx.outputLatency || 0), now);
-    if (this.stage) { this.stage.frame(now + this.offset, heard, dt); this._drawCard(now + this.offset); }
+    if (this.mode !== "scenes" && !this.deciding) return false;
+    const heard = this.ear ? this.ear.bars() : bars, t = now + (this.ear ? this.ear.ctx.outputLatency || 0 : this.offset);
+    if (this.mode !== "scenes") { this._cuts(heard, t, now, dt); return false; }
+    if (this.deciding) this.director.hear(heard, t, now);
+    if (this.stage) { this.stage.frame(now + this.offset, this.offset ? bars : heard, dt); this._drawCard(now + this.offset); }
     return true;
+  }
+
+  /** Under a clip: a cut every few beats while the music strikes, rarer when it does not. */
+  _cuts(bars, t, now, dt) {
+    if (!this.said?.now_playing || this.said.paused_at != null) return;
+    this.pulse.feed(bars, t);
+    const low = (bars[0] + bars[1] + bars[2] + bars[3] + bars[4] + bars[5]) / 6;
+    if (low - this.slow > .07) this.kickAt = t;
+    this.slow += (low - this.slow) * Math.min(1, dt * 3);
+    const [least, most] = this.page.visu.pace, { period } = this.pulse;
+    let at = now + AHEAD_S;
+    if (period) at = this.pulse.next + Math.max(0, Math.ceil((at - this.pulse.next) / period)) * period;
+    const gap = at - this.cutAt;
+    if (gap < least || (gap < most && (!period || Math.round(gap / period) % 2 || t - this.kickAt > 2.5 * period))) return;
+    if (this.page.visu.plan(at)) this.cutAt = at;
   }
 
   // ---- its own window, the options -----------------------------------------
@@ -204,6 +233,7 @@ export class Show {
     this.films?.close();
     this.page.visu.tell = () => {};
     this.page.visu.hidden = false;
+    this.page.visu.clock = null;
     this.page.visu.obey(null);
   }
 }

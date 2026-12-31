@@ -610,3 +610,22 @@ function listen() {
 refresh().then(() => { if (state) { listen(); loadPlaylists(); } });
 setInterval(refresh, 4000); // also shows when the next track is ready
 setInterval(renderProgress, 500);
+
+// ---- this page on the home screen of the phone, beside the guest's ----------
+(() => {
+  const ua = navigator.userAgent, android = /Android/.test(ua), firefox = /Firefox\//.test(ua);
+  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  let ask = null; // the browser's own question, where there is one
+  const render = () => {
+    $("f-install").classList.toggle("hidden", installed || !(android || ios || ask));
+    $("install-btn").classList.toggle("hidden", !ask);
+    $("install-firefox").classList.toggle("hidden", !!ask || !(android && firefox));
+    $("install-chrome").classList.toggle("hidden", !!ask || !(android && !firefox));
+    $("install-ios").classList.toggle("hidden", !!ask || !ios);
+  };
+  addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); ask = e; render(); });
+  $("install-btn").addEventListener("click", async () => { await ask.prompt(); ask = null; render(); });
+  navigator.serviceWorker?.register("/sw.js").catch(() => {}); // some browsers want one to install
+  render();
+})();

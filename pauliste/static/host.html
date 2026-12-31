@@ -6,7 +6,9 @@
   <meta name="theme-color" content="#141415">
   <meta name="robots" content="noindex">
   <title>Pauliste — hôte</title>
-  <link rel="icon" href="/static/icon-192.png">
+  <link rel="icon" href="/static/host-icon-192.png">
+  <link rel="apple-touch-icon" href="/static/host-icon-192.png">
+  <link rel="manifest" href="/host.webmanifest">
   <link rel="preload" href="/static/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/app.css">
 </head>
@@ -95,6 +97,16 @@
               <span>Accès des invités <span id="closed-state" class="small muted"></span></span>
               <button id="closed" class="secondary sm danger"></button>
             </div>
+          </div>
+        </details>
+        <details id="f-install" class="fold hidden">
+          <summary><span class="name">Raccourci sur ce téléphone</span><span class="sum"></span><svg class="ico chev"><use href="#i-chev"/></svg></summary>
+          <div class="body">
+            <p class="small">Ouvre cette page comme une appli, avec sa propre icône. Le PIN n'est pas dans le raccourci.</p>
+            <button id="install-btn" class="secondary big hidden" type="button">Ajouter à l'écran d'accueil</button>
+            <p id="install-firefox" class="small hidden">Dans Firefox : menu <b>⋮</b> → <b>Ajouter l'application à l'écran d'accueil</b> (parfois sous <b>Plus</b>).</p>
+            <p id="install-chrome" class="small hidden">Dans Chrome : menu <b>⋮</b> → <b>Ajouter à l'écran d'accueil</b> (ou <b>Installer l'application</b>).</p>
+            <p id="install-ios" class="small hidden">Dans Safari : <b>Partager</b>, puis <b>Sur l'écran d'accueil</b>.</p>
           </div>
         </details>
         <details id="f-rules" class="fold">

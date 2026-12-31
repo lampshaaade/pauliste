@@ -282,11 +282,9 @@ export class Stage {
     const gap = Math.min(.2, now - this.drawn);
     this.drawn = now;
     const period = o.beat.period || .5, beat = o.beat.n + (now - o.beat.at) / period, phase = beat - Math.floor(beat);
-    const jerky = now >= event.stutter[0] && now < event.stutter[1], loop = now >= event.loop[0] && now < event.loop[1] && this.painter.depth > 6;
-    const step = Math.floor(beat * (period > .42 ? 4 : 2)), hold = jerky && !this.fresh && step === this.step;
-    if (!hold) { this.step = step; this.held = [this.bass, this.kick]; }
+    const loop = now >= event.loop[0] && now < event.loop[1] && this.painter.depth > 6;
     const { v, shot } = this.shown;
-    if (!loop && !hold && v.readyState >= 2) { this.painter.picture(v, shot.gain, this.fresh); this.fresh = false; }
+    if (!loop && v.readyState >= 2) { this.painter.picture(v, shot.gain, this.fresh); this.fresh = false; }
     this.goal.forEach((c, i) => c.forEach((x, k) => { this.colours[i][k] += (x - this.colours[i][k]) * (1 - Math.exp(-gap / 1.5)); }));
     const [r, g, b] = this.colours[1], bright = .2126 * r + .7152 * g + .0722 * b;
     const tint = (.12 + .36 * (.5 + .5 * Math.cos(2 * Math.PI * now / DRIFT_S))) * (1 - .25 * Math.min(1, Math.max(0, (bright - .42) / .3)));
@@ -297,7 +295,7 @@ export class Stage {
       this.fade.rest = rest;
       if (rest <= .001) this.fade = null;
     }
-    this.painter.draw(event.effect, this.colours, tint, { t: now % 3600, bass: this.held[0] * (o.level ? 1 : .3), beat, kick: this.held[1], seed: event.seed,
+    this.painter.draw(event.effect, this.colours, tint, { t: now % 3600, bass: this.bass * (o.level ? 1 : .3), beat, kick: this.kick, seed: event.seed,
       back: loop ? (1 - Math.abs(1 - 2 * phase)) * Math.min(this.painter.depth - 1, period * .5 * FPS) : 0, subject: shot.subject, fade });
     this._veil(now, gap);
   }

@@ -11,7 +11,7 @@ const FILM = 5, CROWD = 2, MIRROR = 4;
 const LASTS = [16, 8, 6, 8, 8, 20]; // beats of each effect
 const PER_TRACK = 3, REST = 10, ENOUGH = 60; // films of a track, tracks they rest for, shots wanted among them
 const GENTLE = [10, 22, 32]; // a track starts softly: calm, then medium, then everything is allowed (s)
-const AHEAD_S = .9, AT_ONCE_S = .08, SPARES = 3;
+const AHEAD_S = .9, SOON_S = .4, SPARES = 3;
 const WANTED = [.1, .55, .95]; // movement looked for at each level
 
 /** Two scenes of a same film never go together: "name-2" or "name-other" given by `family`, else the id. */
@@ -84,7 +84,7 @@ export class Director {
     this.accents = [0, 0, 0, 0]; this.strong = 0;
     this.sum = new Array(48).fill(0); this.sums = 0; this.before = null;
     this.effect = FILM; this.effectBeat = 0; this.turns = []; this.seed = this.random();
-    this.stutter = [0, 0]; this.stutterBeat = -99; this.loop = [0, 0];
+    this.loop = [0, 0];
     this.pausedAt = null;
     this.spares = [];
     this.events = [];
@@ -135,7 +135,7 @@ export class Director {
   get _calmBeats() { return Math.max(8, Math.round((this.heard - this.start < 30 ? 11 : 8) / this._period / 4) * 4); }
 
   _event(at, more) {
-    this.events.push({ effect: this.effect, seed: this.seed, stutter: this.stutter, loop: this.loop, kick: 0, fade: 0, shot: this.last?.shot, ...more, at });
+    this.events.push({ effect: this.effect, seed: this.seed, loop: this.loop, kick: 0, fade: 0, shot: this.last?.shot, ...more, at });
     if (this.events.length > 8) this.events.shift();
   }
   _cut(at, now, { fade, kick }) {
@@ -175,14 +175,9 @@ export class Director {
     const turned = this._turnEffect(m, due);
     if (due) {
       const fade = this.level ? 0 : Math.min(.6, v * p), at = this.level || left <= 0 ? t : t + v * p - fade / 2;
-      this.loop = [0, 0]; this.stutter = [0, 0];
-      // rarely, on a cut of the plain film: four beats of jerky pictures, never past the cut
-      if (this.level === 2 && lively && this.effect === FILM && m - this.stutterBeat >= 64 * v && this.random() < .25) {
-        this.stutter = [at, at + 2 * v * p];
-        this.stutterBeat = m;
-      }
+      this.loop = [0, 0];
       if (this._cut(at, now, { fade, kick: [0, .6, .9][this.level] })) return true;
-    } else if (this.level === 2 && lively && since >= 1 && t > this.stutter[1] && t > this.loop[1] && this.random() < .2) {
+    } else if (this.level === 2 && lively && since >= 1 && t > this.loop[1] && this.random() < .2) {
       this.loop = [t, t + v * p]; // the gesture goes back and forth
       this._event(t, {});
       return true;
@@ -204,15 +199,16 @@ export class Director {
     this.beat++;
     this.beatAt = t;
     const level = this._levelAt(t), up = level > this.level;
-    if (level !== this.level) { // the music changes: at once, whatever was planned
+    if (level !== this.level) { // the music changes: on the next beat every screen can still make, whatever was planned
+      const p = this._period, beats = Math.max(1, Math.ceil((now + SOON_S - t) / p)), at = t + beats * p;
       this.level = level;
-      const undone = this.events.filter((e) => e.at > now + AT_ONCE_S);
-      this.events = this.events.filter((e) => e.at <= now + AT_ONCE_S);
+      const undone = this.events.filter((e) => e.at > at - p / 2);
+      this.events = this.events.filter((e) => e.at <= at - p / 2);
       this.spares.push(...undone.filter((e) => e.fresh).map((e) => e.shot));
-      this.planned = this.beat;
-      this.loop = [0, 0]; this.stutter = [0, 0];
+      this.planned = this.beat + beats;
+      this.loop = [0, 0];
       if (!level && (this.effect === CROWD || this.effect === MIRROR)) { this.effect = FILM; this.effectBeat = this.beat; }
-      this._cut(now + AT_ONCE_S, now, { fade: level ? 0 : .5, kick: up && t - this.start >= GENTLE[2] ? 1 : [0, .6, .9][level] });
+      this._cut(at, now, { fade: level ? 0 : .5, kick: up && t - this.start >= GENTLE[2] ? 1 : [0, .6, .9][level] });
     }
     const p = this._period, target = this.beat + Math.max(1, Math.ceil(AHEAD_S / p));
     this.planned = Math.max(this.planned, this.beat);
@@ -254,7 +250,7 @@ export class Director {
       this.pausedAt = null;
       const shots = new Map();
       const later = (s) => { if (!shots.has(s.key)) shots.set(s.key, { ...s, at: s.at + d }); return shots.get(s.key); };
-      this.events = this.events.map((e) => ({ ...e, at: e.at + d, shot: later(e.shot), loop: e.loop.map((x) => x + d), stutter: e.stutter.map((x) => x + d) }));
+      this.events = this.events.map((e) => ({ ...e, at: e.at + d, shot: later(e.shot), loop: e.loop.map((x) => x + d) }));
       this.start += d;
       if (this.end) this.end += d;
       this.heard = this.beatAt = now;
@@ -283,7 +279,7 @@ export class Director {
       mode: "scenes", version: this.version, track: this.track, start: this.start, end: this.end, paused: this.pausedAt,
       films: this.trio.map((f) => f.id), ahead: this.ahead.map((f) => f.id), level: this.level,
       beat: { n: this.beat, at: this.beatAt, period: this._period },
-      events: [...done, ...this.events.filter((e) => !e.done)].map((e) => ({ at: e.at, effect: e.effect, seed: r3(e.seed), stutter: e.stutter, loop: e.loop, kick: e.kick, fade: e.fade, shot: shot(e.shot) })),
+      events: [...done, ...this.events.filter((e) => !e.done)].map((e) => ({ at: e.at, effect: e.effect, seed: r3(e.seed), loop: e.loop, kick: e.kick, fade: e.fade, shot: shot(e.shot) })),
       spares: this.spares.map(shot),
     };
   }

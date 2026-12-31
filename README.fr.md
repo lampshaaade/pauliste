@@ -66,6 +66,8 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
   `/screen?copie` montre les mêmes images au même moment, sans le son (le PIN est demandé). Sur chacun, `V` passe du thème
   au visualizer et retour, pour cet écran seul. `S` affiche une mire sur tous les écrans, avec le même timecode, et le bip
   là où la musique joue : de quoi accorder l'image et le son.
+- Chaque écran a son décalage (« Options », ou les flèches pendant la mire) : films, clips et thème y restent calés sur la
+  musique, même avec un projecteur lent.
 - Si le laptop se déconnecte, la musique se met en pause et reprend à son retour.
 
 ### Sources musicales

@@ -56,7 +56,7 @@ log = logging.getLogger(__name__)
 
 STATIC = Path(__file__).parent / "static"
 YEAR = 365 * 24 * 3600
-PUBLIC_PATHS = ("/healthz", "/i18n.js", "/manifest.webmanifest", "/sw.js", "/host", "/stats",
+PUBLIC_PATHS = ("/healthz", "/i18n.js", "/manifest.webmanifest", "/host.webmanifest", "/sw.js", "/host", "/stats",
                 "/radio.mp3", "/radio.m3u", "/pauliste.m3u")  # the radio checks its own key: players have no cookie
 PUBLIC_PREFIXES = ("/static/", "/api/host/", "/api/player/")
 # Still open to the guests once the party is closed: that is when they take the list home.
@@ -454,6 +454,24 @@ def create_app(
                 "method": "GET",
                 "params": {"title": "title", "text": "text", "url": "url"},
             },
+        }
+        return JSONResponse(data, media_type="application/manifest+json", headers={"Cache-Control": "no-store"})
+
+    @app.get("/host.webmanifest")
+    async def host_manifest():
+        """The host's page as an app of its own, beside the guest's. It holds no key: the page asks for the PIN."""
+        data = {
+            "name": tr("Pauliste, hôte"),
+            "short_name": tr("Pauliste hôte"),
+            "lang": i18n.lang(),
+            "id": "/host",
+            "start_url": "/host",
+            "scope": "/host",
+            "display": "standalone",
+            "background_color": "#141415",
+            "theme_color": "#141415",
+            "icons": [{"src": f"/static/host-icon-{n}.png", "sizes": f"{n}x{n}", "type": "image/png", "purpose": "any maskable"}
+                      for n in (192, 512)],
         }
         return JSONResponse(data, media_type="application/manifest+json", headers={"Cache-Control": "no-store"})
 

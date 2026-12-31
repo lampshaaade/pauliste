@@ -5,10 +5,11 @@ const SCREENS = (() => {
   const query = new URLSearchParams(location.search), copy = query.has("copie");
   const mb = (n) => (n >= 1e9 ? (n / 1e9).toLocaleString(LOCALE, { maximumFractionDigits: 1 }) + " " + tr("Go") : Math.round(n / 1e6) + " " + tr("Mo"));
   if (copy) document.documentElement.classList.add("copy");
-  let allowed = false, on = false, shown = false, show = null, loading = false, last = null, own = null, beeps = null;
+  let allowed = false, on = false, shown = false, show = null, loading = false, last = null, heard = null, own = null, beeps = null;
   let line = null, delay = 0, watching = 0, seen = -Infinity, test = false, said = null;
   let theme = copy && sessionStorage.getItem("copy-theme") === "1"; // this copy keeps the theme
-  let offset = Number(localStorage.getItem("visu-offset")) || 0; // s; the picture earlier (+) or later (-)
+  const OFFSET = copy ? "visu-offset-copy" : "visu-offset"; // the window beside this page has the same storage
+  let offset = Number(localStorage.getItem(OFFSET) ?? localStorage.getItem("visu-offset")) || 0; // s; the picture earlier (+) or later (-)
   const playing = () => (sound && sound.status === "playing" ? sound : null);
 
   // ---- the line between the screens: open once the PIN is known, the visualizer on or not ----------------
@@ -25,6 +26,7 @@ const SCREENS = (() => {
         onWord,
       });
       tick();
+      chooseBars();
       start();
     } catch (e) { console.error(e); } finally { connect.busy = false; options(); }
   }
@@ -66,7 +68,7 @@ const SCREENS = (() => {
       if (!on || show || !line) return;
       show = new Show($("visu"), { copy, link: line, page: { visu: VISU, sound: playing, delay: soundDelay, offset: () => offset, changed: options } });
       show.hide(!shown);
-      if (last) show.update(last);
+      if (last) { show.update(last); show.decide(heard || last); }
     } catch (e) { console.error(e); } finally { loading = false; options(); }
   }
   function stop() { show?.close(); show = null; $("visu").classList.remove("scenes"); options(); }
@@ -79,6 +81,7 @@ const SCREENS = (() => {
     $("visu").style.visibility = shown ? "" : "hidden";
     options();
   }
+  function decide(s) { heard = s; show?.decide(s); }
   /** Draws the scenes when it is their turn. */
   function frame(viz, t) {
     if (!show) return false;
@@ -167,7 +170,7 @@ const SCREENS = (() => {
     setTest(!test);
     if (line && !line.leading) line.say("ask", { test }); else tick();
   }
-  function setOffset(s) { offset = Math.max(-3, Math.min(3, Math.round(s * 1000) / 1000)); localStorage.setItem("visu-offset", offset); }
+  function setOffset(s) { offset = Math.max(-3, Math.min(3, Math.round(s * 1000) / 1000)); localStorage.setItem(OFFSET, offset); chooseBars(); }
 
   // ---- options -------------------------------------------------------------------
   function options() {
@@ -221,6 +224,6 @@ const SCREENS = (() => {
     });
   }
 
-  return { set, frame, offer, offerCopy, known, copy, wants, choose, get behind() { return on && !shown; }, get delay() { return line && !line.leading ? Math.max(0, delay - offset) : 0; },
+  return { set, decide, frame, offer, offerCopy, known, copy, wants, choose, get behind() { return on && !shown; }, get delay() { return line && !line.leading ? delay : 0; }, get offset() { return line ? offset : 0; },
            get show() { return show; }, get line() { return line; } };
 })();

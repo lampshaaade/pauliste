@@ -219,7 +219,8 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(
   let shown = null;  // {key, reel} or {key, image, size}
   let track, wantedKey = null, style = 0, turn = Math.floor(Math.random() * TURNS);
   let bass = 0, calm = 0, slow = 0, hit = 0, seed = Math.random(), lastCut = 0, last = 0, view = [.5, .5, 1], bigTimer;
-  let cuts = 0, guide = null, guided = 0, hidden = false; // cuts made; the order followed, if any, and its last cut done here
+  let cuts = 0, guide = null, plans = [], current = null, hidden = false; // cuts made; the last order followed; the cuts to come and the last one done
+  let clock = null; // the time shown here, on the clock of all the screens; without it the cuts are made as the kicks come
   let tell = () => {}; // gives this screen's choices to the others
   const spectrum = new Uint8Array(64);
   const files = new Map(); // clip id -> Promise of a local address: free to move in, without the network
@@ -252,8 +253,14 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(
     if (next.image) painter.picture(next.image);
     if (next.reel) next.reel.onReady = announce;
     lastCut = 0; // a new shot at once
-    guided = 0;
-    announce();
+    current = null;
+    plans = plans.filter((p) => p.track === track);
+    if (guide) { if (guide.track === track && !plans.some((p) => p.cut === guide.cut)) plans.push(guide); }
+    else {
+      plans = [];
+      current = { track, cut: ++cuts, at: clock ? clock() : 0, pos: next.reel ? next.reel.video.currentTime : null, seed, view };
+      announce();
+    }
   }
 
   async function want(key, load) {
@@ -290,7 +297,7 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(
     (s.clips || []).forEach((clip) => clipFile(clip).catch(() => {})); // the next one too: ready when its turn comes
     if (s.clip) {
       if (!shown || !String(shown.key).endsWith(" " + id)) if (wantedKey !== "clip " + id) cover(t); // while the clip loads
-      clipFile(s.clip).then((url) => { if (track === id) want("clip " + id, async () => ({ reel: await new Reel(url, guide && (() => guide?.next)).open() })); }, () => {});
+      clipFile(s.clip).then((url) => { if (track === id) want("clip " + id, async () => ({ reel: await new Reel(url, guide && wanted).open() })); }, () => {});
     } else if (wantedKey !== "clip " + id) cover(t);
     forget(s.clips || []);
   }
@@ -315,7 +322,8 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(
     const kick = listen(viz, dt), reel = shown.reel, since = now - lastCut;
     const moving = viz.playing && !(state && state.paused_at != null);
     hit *= Math.exp(-dt * 5);
-    if (guide) follow(now);
+    if (guide) wait();
+    if (clock) { if (moving) follow(); }
     else if (moving && (since > MAX_CUT_S || (kick && since > MIN_CUT_S * (style === 1 ? 2.5 : 1)))) {
       if (!reel || reel.cut()) {
         seed = Math.random();
@@ -323,8 +331,6 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(
         lastCut = now;
         const z = .45 + Math.random() * .45; // a cover: another part of it
         view = reel ? [.5, .5, 1] : [z / 2 + Math.random() * (1 - z), z / 2 + Math.random() * (1 - z), z];
-        cuts++;
-        announce();
       }
     }
     let size = shown.size, bars = 0;
@@ -338,33 +344,46 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(
     if (!hidden) painter.draw({ style, size, view, spectrum, bars, gain: reel ? reel.gains[reel.live] : 1, t: now % 3600, bass: style === 1 ? calm : bass, energy: viz.energy, hit, seed });
   }
 
-  // ---- several screens: one decides, the others do the same ----------------
-  function announce() {
-    if (guide || !shown) return;
-    const { reel } = shown;
-    tell({ mode: "clip", track, cut: cuts, seed, view: [...view], style, pos: reel ? reel.video.currentTime : null, next: reel && reel.ready ? reel.next : null });
+  // ---- cuts planned ahead, on the clock of all the screens: one decides, each does them at its own time ----
+  /** The next shot, at that time of the shared clock. False when it cannot be now. */
+  function plan(at) {
+    if (!shown || guide || plans.length) return false;
+    const { reel } = shown, z = .45 + Math.random() * .45; // a cover: another part of it
+    if (reel && !reel.ready) return false;
+    plans.push({ track, cut: ++cuts, at, pos: reel ? reel.next : null, seed: Math.random(),
+                 view: reel ? [.5, .5, 1] : [z / 2 + Math.random() * (1 - z), z / 2 + Math.random() * (1 - z), z] });
+    announce();
+    return true;
   }
-  function follow(now) {
+  function perform(p, late) {
     const { reel } = shown;
-    style = guide.style;
-    if (guided === guide.cut || guide.track !== track) {
-      if (reel && guide.next != null && reel.next !== guide.next && reel.asked !== guide.next) { reel.asked = guide.next; reel.prepare(); }
-      return;
-    }
-    if (reel) {
-      const v = reel.video;
-      if (guided && reel.ready && Math.abs(reel.next - guide.pos) < 1) reel.cut();
-      else if (guide.pos != null) { // arrived in the middle
-        const side = reel.live;
+    if (reel && p.pos != null) {
+      if (reel.ready && late < .5 && Math.abs(reel.next - p.pos) < .5) reel.cut();
+      else { // arrived in the middle
+        const side = reel.live, v = reel.video;
         v.addEventListener("seeked", () => { if (!reel.closed) { reel._dark(v); reel.gains[side] = reel.gain; } }, { once: true });
-        v.currentTime = guide.pos;
+        v.currentTime = (p.pos + late) % (v.duration || 1e9);
       }
     }
-    hit = guided ? 1 : 0;
-    guided = guide.cut;
-    seed = guide.seed;
-    view = [...guide.view];
-    lastCut = now;
+    hit = current && late < .5 ? 1 : 0;
+    ({ seed } = current = p);
+    view = [...p.view];
+  }
+  function follow() { // the cuts whose time has come here
+    const now = clock(), due = plans.filter((p) => p.track === track && p.at <= now);
+    if (due.length) { plans = plans.filter((p) => !due.includes(p)); perform(due.at(-1), now - due.at(-1).at); }
+  }
+  /** Where the waiting video of a screen that follows must be. */
+  function wanted() { return plans.find((p) => p.track === track)?.pos ?? (guide && guide.track === track ? guide.next : null); }
+  function wait() {
+    const { reel } = shown, pos = wanted();
+    style = guide.style;
+    if (reel && pos != null && reel.asked !== pos) { reel.asked = pos; reel.prepare(); }
+  }
+  function announce() {
+    if (guide || !shown || !current) return;
+    const { reel } = shown;
+    tell({ mode: "clip", style, ...(plans.at(-1) || current), next: reel && reel.ready ? reel.next : null });
   }
 
   function build() {
@@ -406,13 +425,17 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(
 
   function obey(order) { // null: this screen decides again
     const changed = !guide !== !order;
+    if (order) {
+      cuts = Math.max(cuts, order.cut);
+      if (order.cut !== current?.cut && !plans.some((p) => p.cut === order.cut)) plans = [...plans, order].slice(-8);
+    } else plans = [];
     guide = order;
-    if (changed && shown && shown.reel) shown.reel.guide = order ? () => guide?.next : null;
+    if (changed && shown && shown.reel) shown.reel.guide = order ? wanted : null;
     if (changed && !order && shown && shown.reel && !shown.reel.ready) shown.reel.prepare();
     if (changed && !order) announce();
   }
 
   addEventListener("resize", () => { if (painter) painter.resize(); });
-  return { set, update, draw, obey, announce, set tell(f) { tell = f; }, set hidden(h) { hidden = h; }, get on() { return on; }, get broken() { return broken; },
+  return { set, update, draw, obey, announce, plan, set clock(f) { clock = f; }, get pace() { return [MIN_CUT_S * (style === 1 ? 2.5 : 1), MAX_CUT_S]; }, set tell(f) { tell = f; }, set hidden(h) { hidden = h; }, get on() { return on; }, get broken() { return broken; },
            get info() { return { style: STYLES[style], source: shown && shown.key, bars: shown && shown.reel && shown.reel.bars }; } };
 })();

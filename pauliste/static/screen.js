@@ -37,6 +37,7 @@ let clockOffset = 0;  // server clock - local clock (s)
 let sound = null;     // LaptopPlayer, or RadioPlayer, once this page plays the sound
 const frozen = () => onRadio() && sound.frozen; // paused: the page waits with the sound
 const soundDelay = () => (sound && sound.status === "playing" ? sound.delayS() : typeof SCREENS === "object" ? SCREENS.delay : 0); // or the one of the page we copy
+const shownDelay = () => Math.max(0, soundDelay() - SCREENS.offset); // this screen may be slow to show: earlier then
 
 // ---- spectrum data shared by all themes ------------------------------
 const viz = { levels: new Array(48).fill(0), target: new Array(48).fill(0), bass: 0, energy: 0,
@@ -56,7 +57,7 @@ window.addEventListener("resize", resize);
 
 function frame(t) {
   const heard = sound && sound.levels(theme && theme.bands);
-  if (heard) viz.target = heard;
+  if (heard && !SCREENS.offset) viz.target = heard;
   showDue();
   if (frozen()) viz.target = viz.target.map(() => 0);
   const n = viz.target.length;
@@ -73,7 +74,7 @@ function frame(t) {
     viz.playing = true;
     viz.elapsed = state.paused_at != null // paused by the host: the laptop ends its buffer on that point
       ? Math.max(0, state.paused_at - state.now_playing_since)
-      : Math.max(0, Date.now() / 1000 + clockOffset - state.now_playing_since - soundDelay());
+      : Math.max(0, Date.now() / 1000 + clockOffset - state.now_playing_since - shownDelay());
     viz.duration = (state.now_playing.duration_ms || 0) / 1000;
     if (viz.duration) viz.elapsed = Math.min(viz.elapsed, viz.duration);
   } else {
@@ -199,6 +200,9 @@ function offerVisu() {
 }
 
 let spectrum = null;
+function chooseBars() { // those of the sound itself, unless the picture is not in time with it: the server's come seconds ahead
+  if (sound && sound.status === "playing" && sound.analyser) listenSpectrum(!!SCREENS.offset);
+}
 function listenSpectrum(on) { // the server's bars, when this page does not play the sound
   if (!on) { clearTimeout(listenSpectrum.retry); spectrum?.close(); spectrum = null; }
   if (!on || spectrum) return;
@@ -218,17 +222,18 @@ function listenSpectrum(on) { // the server's bars, when this page does not play
 
 // What the server says is shown when its sound is heard: seconds later, or minutes after a pause.
 const BARS_KEPT = 30 * 60 * 25;
-const coming = { states: [], bars: [] };
-function due(list) { // the latest one whose time has come; those before it are dropped
-  const now = performance.now() - soundDelay() * 1000 + 5;
+const coming = { states: [], heard: [], bars: [] };
+function due(list, delay) { // the latest one whose time has come; those before it are dropped
+  const now = performance.now() - delay * 1000 + 5;
   let n = 0;
   while (n < list.length && list[n].at <= now) n++;
   return n ? list.splice(0, n)[n - 1].value : null;
 }
 function showDue() {
   if (frozen()) return;
-  const s = due(coming.states), bars = due(coming.bars);
+  const s = due(coming.states, shownDelay()), heard = due(coming.heard, soundDelay()), bars = due(coming.bars, shownDelay());
   if (s) render(s);
+  if (heard) SCREENS.decide(heard);
   if (bars && spectrum) viz.target = Array.from(bars, (v) => v / 100);
 }
 
@@ -238,6 +243,7 @@ function listenEvents() {
     const s = JSON.parse(e.data);
     if (s.server_time) clockOffset = s.server_time - Date.now() / 1000;
     coming.states.push({ at: performance.now(), value: s });
+    if (!RADIO) coming.heard.push({ at: performance.now(), value: s });
     showDue();
   };
   es.onerror = () => {
@@ -273,7 +279,7 @@ function askSound(mode, needPin) {
 function onSoundStatus(status) {
   $("offline").hidden = status !== "offline";
   if ("mediaSession" in navigator && onRadio()) navigator.mediaSession.playbackState = status === "paused" ? "paused" : "playing";
-  if (status === "playing" && sound.analyser) listenSpectrum(false);
+  if (status === "playing") chooseBars();
   if (RADIO) { renderTuner(); hideCursor(); }
   if (status === "busy" || status === "replaced") { listenSpectrum(true); askSound(status, false); }
   if (status === "off") { stopRadio(); askSound("idle", !pinKnown); } // the host turned the radio off

@@ -277,6 +277,17 @@ async def test_manifest_start_url_carries_device_token(env):
     assert r.json()["start_url"] == f"/?k={device}"
 
 
+async def test_the_host_page_is_an_app_of_its_own(env):
+    client, *_ = env
+    m = (await client.get("/host.webmanifest")).json()  # before any code or PIN: the page itself asks
+    guest = (await client.get("/manifest.webmanifest")).json()
+    assert m["start_url"] == m["scope"] == m["id"] == "/host" and m["display"] == "standalone"
+    assert m["id"] != guest["id"] and m["name"] != guest["name"]
+    for icon in m["icons"]:
+        assert (await client.get(icon["src"])).status_code == 200 and icon["src"] not in [i["src"] for i in guest["icons"]]
+    assert '<link rel="manifest" href="/host.webmanifest">' in (await client.get("/host")).text
+
+
 async def test_k_param_restores_guest_cookies(env, tmp_path):
     client, party, fake, app = env
     await joined(client, "Alice")
