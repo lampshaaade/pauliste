@@ -11,7 +11,7 @@ const FILM = 5, CROWD = 2, MIRROR = 4;
 const LASTS = [16, 8, 6, 8, 8, 20]; // beats of each effect
 const PER_TRACK = 3, REST = 10, ENOUGH = 60; // films of a track, tracks they rest for, shots wanted among them
 const GENTLE = [10, 22, 32]; // a track starts softly: calm, then medium, then everything is allowed (s)
-const AHEAD_S = .9, SOON_S = .4, SPARES = 3;
+const AHEAD_S = .9, SOON_S = .4, SHORT_S = .8, SPARES = 3;
 const WANTED = [.1, .55, .95]; // movement looked for at each level
 
 /** Two scenes of a same film never go together: "name-2" or "name-other" given by `family`, else the id. */
@@ -111,11 +111,13 @@ export class Director {
       const others = pool.filter((f) => !last || f.id !== last.film), from = others.length ? others : pool;
       const film = from[Math.floor(this.random() * from.length)];
       const fresh = film.shots.filter((s) => !this.seen.some((v) => v.film === s.film && v.from === s.from));
-      shot = this._weighted(fresh.length ? fresh : film.shots, (s) => .01 + (1 - Math.abs(s.move - WANTED[this.level])) ** 3);
+      const lasting = (list) => list.filter((s) => s.to - s.from >= 2 * this._unit * this._period + .12); // two beats at least
+      const list = [lasting(fresh), lasting(film.shots), fresh, film.shots].find((x) => x.length);
+      shot = this._weighted(list, (s) => .01 + (1 - Math.abs(s.move - WANTED[this.level])) ** 3);
     }
     this.seen.push({ film: shot.film, from: shot.from });
     if (this.seen.length > 40) this.seen.shift();
-    const pos = shot.from + .04 + this.random() * Math.max(0, shot.to - shot.from - (calm ? 14 : 2.2));
+    const pos = shot.from + .04 + this.random() * Math.max(0, shot.to - shot.from - (calm ? 14 : Math.max(2.2, 4 * this._unit * this._period + .3)));
     return { ...shot, key: ++this.keys, pos };
   }
   _refill() {
@@ -141,7 +143,9 @@ export class Director {
   _cut(at, now, { fade, kick }) {
     if (!this.spares.length) return false;
     const unfit = (s) => (this.level ? Math.abs(s.move - WANTED[this.level]) : s.live + Math.max(0, 6 - s.to + s.pos) / 6);
-    this.spares.sort((a, b) => unfit(a) - unfit(b));
+    const lasts = [0, 4, 2][this.level] * this._unit * this._period + .06; // a shot too short for its beats would only flash by
+    const short = (s) => (this.level ? 3 * Math.max(0, 1 - (s.to - s.pos) / lasts) : 0);
+    this.spares.sort((a, b) => unfit(a) + short(a) - unfit(b) - short(b));
     const s = this.spares.shift();
     const rate = this.level ? 1 : Math.min(.6, Math.max(.4, (s.to - s.pos) / (this._calmBeats * this._period + .5)));
     this.seed = this.random();
@@ -200,7 +204,8 @@ export class Director {
     this.beatAt = t;
     const level = this._levelAt(t), up = level > this.level;
     if (level !== this.level) { // the music changes: on the next beat every screen can still make, whatever was planned
-      const p = this._period, beats = Math.max(1, Math.ceil((now + SOON_S - t) / p)), at = t + beats * p;
+      const p = this._period, least = Math.max(now + SOON_S, ...this.events.filter((e) => e.fresh && e.at <= now + SOON_S).map((e) => e.at + SHORT_S));
+      const beats = Math.max(1, Math.ceil((least - t) / p - .05)), at = t + beats * p;
       this.level = level;
       const undone = this.events.filter((e) => e.at > at - p / 2);
       this.events = this.events.filter((e) => e.at <= at - p / 2);

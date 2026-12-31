@@ -159,3 +159,18 @@ test("tempo: another number of bars does not lose it", () => {
   for (let i = 0; i < 20 * 60; i++) tempo.feed(new Array(i < 600 ? 48 : 120).fill(Math.exp(-((i / 30) % 1) * 5)), T0 + i / 60);
   assert.ok([120, 60].some((bpm) => Math.abs(tempo.bpm / bpm - 1) < .03), `${tempo.bpm} bpm`);
 });
+
+test("no shot only flashes by, even with many short ones and a changing sound", () => {
+  const films = ["a", "b", "c", "d"].map((id) => ({ id, vif: Array(24).fill(1), shots: Array.from({ length: 24 }, (_, i) => [i * 5, i * 5 + (i % 2 ? 1.1 : 3), (i % 5) / 4]) }));
+  for (const bpm of [84, 120, 140]) {
+    const d = new Director(readFilms(films), { random: dice(bpm) }), at = new Map();
+    d.begin({ id: "t", start: T0, end: T0 + 200 }, T0);
+    for (let i = 0; i < 180 * 60; i++) {
+      const t = i / 60, loud = .55 + .45 * Math.sin(t / 11);
+      d.hear(drum(t, bpm, { hats: true }).map((x) => x * loud), T0 + t);
+      for (const e of d.events) if (e.done) at.set(e.shot.key, e.shot.at);
+    }
+    const times = [...at.values()].sort((a, b) => a - b), short = times.slice(1).map((x, i) => x - times[i]).filter((x) => x < .78);
+    assert.ok(times.length > 40 && !short.length, `${bpm} bpm, ${times.length} shots, too short: ${short.map((x) => x.toFixed(2))}`);
+  }
+});
