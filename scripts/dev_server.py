@@ -241,7 +241,7 @@ fake.playlists = {"subidy:playlist:fb": [t.uri for t in fallback], "spotify:play
 fake.playlist_names = {"subidy:playlist:fb": "Secours maison (Subsonic)", "spotify:playlist:apero": "Apéro (Spotify)"}
 
 settings = Settings(host_pin="1234", party_code="demo", cookie_secret="dev", public_url="http://localhost:8000",
-                    data_dir="data", secure_cookies=False, ui_lang=os.environ.get("UI_LANG", "fr"))
+                    data_dir="data", secure_cookies=False, ui_lang=os.environ.get("UI_LANG", "fr"), scenes_dir=os.environ.get("SCENES_DIR"))
 resolver = Resolver(fake, httpx.AsyncClient())
 party = Party(TokenBook(), FairQueue(), resolver, Store("data/demo-state.json"))
 mixer = None

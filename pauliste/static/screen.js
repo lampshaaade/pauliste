@@ -36,7 +36,7 @@ let state = null;
 let clockOffset = 0;  // server clock - local clock (s)
 let sound = null;     // LaptopPlayer, or RadioPlayer, once this page plays the sound
 const frozen = () => onRadio() && sound.frozen; // paused: the page waits with the sound
-const soundDelay = () => (sound && sound.status === "playing" ? sound.delayS() : 0);
+const soundDelay = () => (sound && sound.status === "playing" ? sound.delayS() : typeof SCREENS === "object" ? SCREENS.delay : 0); // or the one of the page we copy
 
 // ---- spectrum data shared by all themes ------------------------------
 const viz = { levels: new Array(48).fill(0), target: new Array(48).fill(0), bass: 0, energy: 0,
@@ -85,7 +85,8 @@ function frame(t) {
     const pct = viz.duration ? (100 * viz.elapsed / viz.duration).toFixed(2) + "%" : "0%";
     document.querySelectorAll('[data-f="progress"]').forEach((el) => { el.style.width = pct; });
   }
-  if (VISU.on) VISU.draw(viz, t);
+  if (SCREENS.frame(viz, t)) { /* the scenes, drawn there */ }
+  else if (VISU.on && !SCREENS.apart) VISU.draw(viz, t);
   else if (theme && theme.draw) {
     ctx.save();
     theme.draw(ctx, canvas.width, canvas.height, viz, t);
@@ -153,7 +154,7 @@ function startScreen() {
   listenSpectrum(true);
   requestAnimationFrame(frame);
   setInterval(() => { showDue(); if (RADIO) renderLive(); }, 500); // hidden page: no frames, but the lock screen follows
-  if (RADIO) offerRadio(); else { offerSound(); offerVisu(); }
+  if (RADIO) offerRadio(); else { if (SCREENS.copy) SCREENS.offerCopy(); else offerSound(); offerVisu(); }
 }
 
 // ---- visualizer, in place of the theme: a click here, the V key, or the host's page ----------
@@ -162,11 +163,12 @@ let visuServer = null;
 function renderVisu(s) {
   if (s.visualizer.on !== visuServer) { visuServer = s.visualizer.on; visuHere = null; } // the host's page has the last word
   const on = visuHere ?? s.visualizer.on;
+  SCREENS.set(on, s);
   VISU.set(on);
-  document.body.classList.toggle("visu", VISU.on); // a change of theme clears the classes
+  document.body.classList.toggle("visu", VISU.on && !SCREENS.apart); // a change of theme clears the classes
   VISU.update(s);
-  $("visu-go").hidden = VISU.broken;
-  $("visu-go").textContent = VISU.on ? tr("Page classique (V)") : tr("Visualizer (V)");
+  if (!SCREENS.copy) $("visu-go").hidden = VISU.broken;
+  if (!SCREENS.copy) $("visu-go").textContent = VISU.on ? tr("Page classique (V)") : tr("Visualizer (V)");
 }
 async function toggleVisu() {
   if (!state || VISU.broken) return;
@@ -179,6 +181,8 @@ async function toggleVisu() {
   else if (!r) { visuHere = before; renderVisu(state); }
 }
 function offerVisu() {
+  SCREENS.offer();
+  if (SCREENS.copy) return; // the page it copies decides
   const button = $("visu-go");
   let t;
   const near = () => { button.classList.remove("away"); clearTimeout(t); t = setTimeout(() => button.classList.add("away"), 3000); };
@@ -384,6 +388,7 @@ async function startSound() {
     pin.value = "";
     pin.hidden = true;
     pinKnown = true;
+    SCREENS.known();
   }
   stopRadio();
   try {
@@ -427,6 +432,7 @@ async function offerSound() {
   fetch("/api/radio").then((x) => x.json()).then((x) => { $("radio-m3u").href = x.m3u; }).catch(() => {});
   document.addEventListener("mousemove", hideCursor);
   pinKnown = status.authorized;
+  if (pinKnown) SCREENS.known();
   askSound("idle", !pinKnown);
   if (sessionStorage.getItem("screen-only")) { $("sound").hidden = true; hideCursor(); }
 }

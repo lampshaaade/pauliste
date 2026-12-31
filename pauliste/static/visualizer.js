@@ -145,7 +145,8 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
   // ---- the clip: two videos on the same file, one shown, one waiting ---------
   const small = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h }).getContext("2d", { willReadFrequently: true });
   class Reel {
-    constructor(url) {
+    constructor(url, guide = null) {
+      this.guide = guide; // where the shots are, told by another screen
       this.live = 0;
       this.ready = false;
       this.bars = 1; // black bars of the picture, as a part of its height
@@ -166,15 +167,17 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
     get video() { return this.videos[this.live]; }
     async prepare() {
       this.ready = false;
-      const v = this.videos[1 - this.live];
-      for (let tries = 0; tries < 6; tries++) { // a dark shot: look for another one
+      const v = this.videos[1 - this.live], told = this.guide?.();
+      for (let tries = 0; tries < (told != null ? 1 : 6); tries++) { // a dark shot: look for another one
         const seeked = new Promise((ok) => v.addEventListener("seeked", ok, { once: true }));
-        v.currentTime = Math.min(8, v.duration / 4) + Math.random() * Math.max(1, v.duration - 24); // no opening title, no credits
+        v.currentTime = told ?? Math.min(8, v.duration / 4) + Math.random() * Math.max(1, v.duration - 24); // no opening title, no credits
         await seeked;
         if (this.closed) return;
         if (!this._dark(v)) break;
       }
+      this.next = v.currentTime;
       this.ready = true;
+      this.onReady?.();
     }
     _dark(v) {
       this.probe.drawImage(v, 0, 0, 16, 90);
@@ -193,7 +196,7 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
       this.live = 1 - this.live;
       this.video.play().catch(() => {});
       old.pause();
-      this.prepare();
+      if (!this.guide) this.prepare(); // else, when the next shot is told
       return true;
     }
     play(on) {
@@ -211,6 +214,8 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
   let shown = null;  // {key, reel} or {key, image, size}
   let track, wantedKey = null, style = 0, turn = Math.floor(Math.random() * TURNS);
   let bass = 0, calm = 0, slow = 0, hit = 0, seed = Math.random(), lastCut = 0, last = 0, view = [.5, .5, 1], bigTimer;
+  let cuts = 0, guide = null, guided = 0, hidden = false; // cuts made; the order followed, if any, and its last cut done here
+  let tell = () => {}; // gives this screen's choices to the others
   const spectrum = new Uint8Array(64);
   const files = new Map(); // clip id -> Promise of a local address: free to move in, without the network
 
@@ -240,7 +245,10 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
     if (shown && shown.reel) shown.reel.close();
     shown = next;
     if (next.image) painter.picture(next.image);
+    if (next.reel) next.reel.onReady = announce;
     lastCut = 0; // a new shot at once
+    guided = 0;
+    announce();
   }
 
   async function want(key, load) {
@@ -277,7 +285,7 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
     (s.clips || []).forEach((clip) => clipFile(clip).catch(() => {})); // the next one too: ready when its turn comes
     if (s.clip) {
       if (!shown || !String(shown.key).endsWith(" " + id)) if (wantedKey !== "clip " + id) cover(t); // while the clip loads
-      clipFile(s.clip).then((url) => { if (track === id) want("clip " + id, async () => ({ reel: await new Reel(url).open() })); }, () => {});
+      clipFile(s.clip).then((url) => { if (track === id) want("clip " + id, async () => ({ reel: await new Reel(url, guide && (() => guide?.next)).open() })); }, () => {});
     } else if (wantedKey !== "clip " + id) cover(t);
     forget(s.clips || []);
   }
@@ -302,13 +310,16 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
     const kick = listen(viz, dt), reel = shown.reel, since = now - lastCut;
     const moving = viz.playing && !(state && state.paused_at != null);
     hit *= Math.exp(-dt * 5);
-    if (moving && (since > MAX_CUT_S || (kick && since > MIN_CUT_S * (style === 1 ? 2.5 : 1)))) {
+    if (guide) follow(now);
+    else if (moving && (since > MAX_CUT_S || (kick && since > MIN_CUT_S * (style === 1 ? 2.5 : 1)))) {
       if (!reel || reel.cut()) {
         seed = Math.random();
         hit = lastCut ? 1 : 0;
         lastCut = now;
         const z = .45 + Math.random() * .45; // a cover: another part of it
         view = reel ? [.5, .5, 1] : [z / 2 + Math.random() * (1 - z), z / 2 + Math.random() * (1 - z), z];
+        cuts++;
+        announce();
       }
     }
     let size = shown.size, bars = 0;
@@ -319,7 +330,32 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
       bars = reel.bars > .3 ? 0 : reel.bars;
       size = [v.videoWidth || 16, (v.videoHeight || 9) * (1 - 2 * bars)];
     } else if (moving) view[2] *= 1 - .02 * dt; // slowly closer
-    painter.draw({ style, size, view, spectrum, bars, t: now % 3600, bass: style === 1 ? calm : bass, energy: viz.energy, hit, seed });
+    if (!hidden) painter.draw({ style, size, view, spectrum, bars, t: now % 3600, bass: style === 1 ? calm : bass, energy: viz.energy, hit, seed });
+  }
+
+  // ---- several screens: one decides, the others do the same ----------------
+  function announce() {
+    if (guide || !shown) return;
+    const { reel } = shown;
+    tell({ mode: "clip", track, cut: cuts, seed, view: [...view], style, pos: reel ? reel.video.currentTime : null, next: reel && reel.ready ? reel.next : null });
+  }
+  function follow(now) {
+    const { reel } = shown;
+    style = guide.style;
+    if (guided === guide.cut || guide.track !== track) {
+      if (reel && guide.next != null && reel.next !== guide.next && reel.asked !== guide.next) { reel.asked = guide.next; reel.prepare(); }
+      return;
+    }
+    if (reel) {
+      const v = reel.video;
+      if (guided && reel.ready && Math.abs(reel.next - guide.pos) < 1) reel.cut();
+      else if (guide.pos != null) v.currentTime = guide.pos; // arrived in the middle
+    }
+    hit = guided ? 1 : 0;
+    guided = guide.cut;
+    seed = guide.seed;
+    view = [...guide.view];
+    lastCut = now;
   }
 
   function build() {
@@ -359,7 +395,15 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
     if (on) start(); else close();
   }
 
+  function obey(order) { // null: this screen decides again
+    const changed = !guide !== !order;
+    guide = order;
+    if (changed && shown && shown.reel) shown.reel.guide = order ? () => guide?.next : null;
+    if (changed && !order && shown && shown.reel && !shown.reel.ready) shown.reel.prepare();
+    if (changed && !order) announce();
+  }
+
   addEventListener("resize", () => { if (painter) painter.resize(); });
-  return { set, update, draw, get on() { return on; }, get broken() { return broken; },
+  return { set, update, draw, obey, announce, set tell(f) { tell = f; }, set hidden(h) { hidden = h; }, get on() { return on; }, get broken() { return broken; },
            get info() { return { style: STYLES[style], source: shown && shown.key, bars: shown && shown.reel && shown.reel.bars }; } };
 })();
