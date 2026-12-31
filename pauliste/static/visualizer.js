@@ -9,7 +9,7 @@ const VISU = (() => {
   const TURNS = 2; // the first ones take turns; the LED wall only shows when the host picks it
   const MIN_CUT_S = 1.4, MAX_CUT_S = 7; // never a strobe, never a frozen shot
   const LIGHT = 0.4, MAX_GAIN = 2.2; // how bright a shot should be, and how far a dark one is lifted
-  const KICK = 0.07, WIDTH = 1280, BIG_TITLE_MS = 8000;
+  const KICK = 0.07, WIDE = 1920, NARROW = 1280, BIG_TITLE_MS = 8000;
 
   const VS = `#version 300 es
 in vec2 p; out vec2 uv; void main() { uv = p * .5 + .5; gl_Position = vec4(p, 0, 1); }`;
@@ -99,8 +99,14 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(
       for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
       return tex;
     }
-    resize() { // 720p at most: the picture is transformed anyway, and the laptop stays quiet
-      const gl = this.gl, s = Math.min(1, WIDTH / Math.max(innerWidth, innerHeight, 1));
+    /** A computer that cannot follow (under 24 pictures a second for 3 s) draws smaller ones from then on. */
+    pace(dt) {
+      if (this.wide === NARROW || dt <= 0 || dt >= .1) return; // .1: hidden, or just back
+      this.slow = Math.max(0, (this.slow || 0) + (dt > 1 / 24 ? dt : -dt));
+      if (this.slow > 3) { this.wide = NARROW; this.resize(); }
+    }
+    resize() { // 1080p at most
+      const gl = this.gl, s = Math.min(1, (this.wide || WIDE) / Math.max(innerWidth, innerHeight, 1));
       this.canvas.width = Math.max(1, Math.round(innerWidth * s));
       this.canvas.height = Math.max(1, Math.round(innerHeight * s));
       for (const b of this.buffers) {
@@ -319,6 +325,7 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(
     if (!painter || !shown) return;
     const now = ms / 1000, dt = Math.min(.1, now - last);
     last = now;
+    if (shown.reel && !document.hidden) painter.pace(dt);
     const kick = listen(viz, dt), reel = shown.reel, since = now - lastCut;
     const moving = viz.playing && !(state && state.paused_at != null);
     hit *= Math.exp(-dt * 5);

@@ -27,9 +27,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
-FORMAT = "bv[height<=360][vcodec^=avc1][ext=mp4]/bv[height<=360][ext=mp4]"
+# H.264: every computer decodes it without effort. A long 1080p video is too big: 720p then.
+FORMAT = "/".join(("bv[height<=1080][vcodec^=avc1][ext=mp4][filesize<150M]", "bv[height<=720][vcodec^=avc1][ext=mp4]", "bv[height<=720][ext=mp4]"))
 OFFICIAL = "MUSIC_VIDEO_TYPE_OMV"
-MAX_FILE = "60M"
+MAX_FILE = "150M"
 TIMEOUT_S = 240
 PAUSE_S = 1800
 RETRY_S = 3600

@@ -152,7 +152,7 @@ To try it on one machine without HTTPS, set `PUBLIC_URL=http://localhost:8000` a
 | `NAVIDROME_URL`, `NAVIDROME_USER`, `NAVIDROME_PASSWORD` | **both** | empty | A Navidrome server used together with the one above. Guests search both as one library; a track on both plays from Navidrome. Only the playlists this account can see are offered as backup. |
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | `mopidy.env` | empty | Mopidy-Spotify credentials ([get them here](https://mopidy.com/ext/spotify/#authentication)). |
 | `YOUTUBE_CACHE_MB` | `mopidy.env` | 250 | YouTube cache per player, in MB (0 = no limit). The oldest downloads go first; the last 7 hours are always kept. |
-| `CLIPS_MB` | `mopidy.env` | 300 | Clips kept for the visualizer, in MB (0 = covers only). Downloaded only while it is on. |
+| `CLIPS_MB` | `mopidy.env` | 3000 | Clips (1080p, 10 to 150 MB each) kept for the visualizer, in MB (0 = covers only). Downloaded only while it is on. |
 | `SCENES_DIR` | `compose.yml` | empty | A folder of your own films for the visualizer, see [Scenes](#scenes). |
 | `IOS_SHORTCUT_URL` | `pauliste.env` | empty | iPhone shortcut for sharing from Spotify or Deezer, see [docs/ios-shortcut.en.md](docs/ios-shortcut.en.md). |
 

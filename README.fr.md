@@ -154,7 +154,7 @@ dans `pauliste.env`.
 | `NAVIDROME_URL`, `NAVIDROME_USER`, `NAVIDROME_PASSWORD` | **les deux** | vide | Serveur Navidrome utilisé en même temps que le précédent. Les invités cherchent dans les deux comme dans une seule bibliothèque ; un titre présent des deux côtés est joué depuis Navidrome. Seules les playlists visibles par ce compte sont proposées en secours. |
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | `mopidy.env` | vide | Identifiants Mopidy-Spotify ([à obtenir ici](https://mopidy.com/ext/spotify/#authentication)). |
 | `YOUTUBE_CACHE_MB` | `mopidy.env` | 250 | Cache YouTube par lecteur, en Mo (0 = sans limite). Les plus anciens téléchargements partent en premier ; ceux des 7 dernières heures restent. |
-| `CLIPS_MB` | `mopidy.env` | 300 | Clips gardés pour le visualizer, en Mo (0 = pochettes seulement). Téléchargés seulement quand il est allumé. |
+| `CLIPS_MB` | `mopidy.env` | 3000 | Clips (1080p, 10 à 150 Mo chacun) gardés pour le visualizer, en Mo (0 = pochettes seulement). Téléchargés seulement quand il est allumé. |
 | `SCENES_DIR` | `compose.yml` | vide | Un dossier de films à toi pour le visualizer, voir [Scènes](#scènes). |
 | `IOS_SHORTCUT_URL` | `pauliste.env` | vide | Raccourci iPhone pour partager depuis Spotify ou Deezer, voir [docs/ios-shortcut.md](docs/ios-shortcut.md). |
 
