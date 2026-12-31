@@ -9,7 +9,7 @@ const VISU = (() => {
   const TURNS = 2; // the first ones take turns; the LED wall only shows when the host picks it
   const MIN_CUT_S = 1.4, MAX_CUT_S = 7; // never a strobe, never a frozen shot
   const LIGHT = 0.4, MAX_GAIN = 2.2; // how bright a shot should be, and how far a dark one is lifted
-  const KICK = 0.07, WIDE = 1920, NARROW = 1280, BIG_TITLE_MS = 8000;
+  const KICK = 0.07, WIDE = 1920, NARROW = 1280, FPS = 30, BIG_TITLE_MS = 8000;
 
   const VS = `#version 300 es
 in vec2 p; out vec2 uv; void main() { uv = p * .5 + .5; gl_Position = vec4(p, 0, 1); }`;
@@ -37,14 +37,14 @@ void main() {
     col = vec3(pic(q + s).r, pic(q).g, pic(q - s).b);
     vec3 tint = mix(hue(seed + .55), hue(seed + .05), smoothstep(.1, .9, lum(col)));
     float l = lum(col); col = mix(col, l * tint * 1.7, .45); col *= clamp(l / max(lum(col), .01), 1., 1.7) * 1.08; // the tint takes no light away
-    col = max(col, texture(prev, .5 + c * .985).rgb * (.78 * hit));
+    col = max(col, texture(prev, .5 + c * .970).rgb * (.61 * hit * hit));
   } else if (style == 1) { // kaleidoscope, with trails
     vec2 q = c * vec2(ar, 1.); float r = length(q), a = atan(q.y, q.x) + t * .05, w = 2. * PI / (6. + 2. * floor(seed * 3.));
     a = abs(mod(a, w) - w * .5); float k = r * (.9 - .15 * bass);
     col = pic(vec2(cos(a), sin(a)) * k + vec2(.5 + .12 * sin(t * .11), .5 + .12 * cos(t * .13)));
     float l = lum(col); col = mix(vec3(l), col, 1.6) * mix(1.2, .88, smoothstep(.35, .9, l)); // white clips do not dazzle
     col += hue(k * 1.2 - t * .06 + seed) * band(k * 1.1) * .45 * smoothstep(.05, .5, k);
-    col = mix(max(col, texture(prev, .5 + c * .982).rgb * .93), col, .35);
+    col = mix(max(col, texture(prev, .5 + c * .964).rgb * .865), col, .35);
   } else { // LED wall: the spectrum lights its columns
     vec2 g = vec2(64., floor(64. / ar)), f = fract(uv * g) - .5, m = (floor(uv * g) + .5) / g;
     vec3 v = pic((m - .5) * (1. - .06 * bass) + .5); float l = lum(v), b = band(abs(m.x - .5) * 2.);
@@ -52,7 +52,7 @@ void main() {
     v += smoothstep(b * 1.05 + .04, b * 1.05 - .04, m.y) * hue(seed + m.y * .35 + .6) * (.12 + .55 * l);
     float rad = .20 + .27 * sqrt(clamp(lum(v), 0., 1.)) + .05 * hit;
     col = v * smoothstep(rad + .06, rad - .06, length(f)) * 1.35 + v * .10;
-    col = max(col, texture(prev, uv).rgb * .55);
+    col = max(col, texture(prev, uv).rgb * .30);
   }
   o = vec4(clamp(col, 0., 1.), 1);
 }`;
@@ -224,7 +224,7 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(
   let on = false, painter = null, broken = false, box, canvas;
   let shown = null;  // {key, reel} or {key, image, size}
   let track, wantedKey = null, style = 0, turn = Math.floor(Math.random() * TURNS);
-  let bass = 0, calm = 0, slow = 0, hit = 0, seed = Math.random(), lastCut = 0, last = 0, view = [.5, .5, 1], bigTimer;
+  let bass = 0, calm = 0, slow = 0, hit = 0, seed = Math.random(), lastCut = 0, last = 0, drawn = 0, view = [.5, .5, 1], bigTimer;
   let cuts = 0, guide = null, plans = [], current = null, hidden = false; // cuts made; the last order followed; the cuts to come and the last one done
   let clock = null; // the time shown here, on the clock of all the screens; without it the cuts are made as the kicks come
   let tell = () => {}; // gives this screen's choices to the others
@@ -256,6 +256,8 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(
   function show(next) {
     if (shown && shown.reel) shown.reel.close();
     shown = next;
+    drawn = 0;
+    box.classList.toggle("clip", !!next.reel); // its title leaves after the start, as over the films
     if (next.image) painter.picture(next.image);
     if (next.reel) next.reel.onReady = announce;
     lastCut = 0; // a new shot at once
@@ -340,15 +342,17 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(
         view = reel ? [.5, .5, 1] : [z / 2 + Math.random() * (1 - z), z / 2 + Math.random() * (1 - z), z];
       }
     }
+    const due = now - drawn >= 1 / FPS - .004; // as many pictures as the films; the cuts stay on time
+    if (due) drawn = now;
     let size = shown.size, bars = 0;
     if (reel) {
       reel.play(moving);
       const v = reel.video;
-      if (v.readyState >= 2) painter.picture(v);
+      if (due && v.readyState >= 2) painter.picture(v);
       bars = reel.bars > .3 ? 0 : reel.bars;
       size = [v.videoWidth || 16, (v.videoHeight || 9) * (1 - 2 * bars)];
     } else if (moving) view[2] *= 1 - .02 * dt; // slowly closer
-    if (!hidden) painter.draw({ style, size, view, spectrum, bars, gain: reel ? reel.gains[reel.live] : 1, t: now % 3600, bass: style === 1 ? calm : bass, energy: viz.energy, hit, seed });
+    if (due && !hidden) painter.draw({ style, size, view, spectrum, bars, gain: reel ? reel.gains[reel.live] : 1, t: now % 3600, bass: style === 1 ? calm : bass, energy: viz.energy, hit, seed });
   }
 
   // ---- cuts planned ahead, on the clock of all the screens: one decides, each does them at its own time ----
