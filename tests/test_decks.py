@@ -5,7 +5,7 @@ import random
 import httpx
 import pytest
 
-from pauliste.decks import DeckPlayer
+from pauliste.decks import DOWN_RETRY_S, DeckPlayer
 from pauliste.fairqueue import FairQueue
 from pauliste.models import Track
 from pauliste.mopidy import MopidyBusy
@@ -895,3 +895,18 @@ async def test_removed_playlist_leaves_the_idle_deck_at_once(env):
     await e.tick(e.a, 5500)
     assert e.player._idle_item.playlist != gone.playlist and e.player._idle_ready
     assert e.party.now_playing.track == T[0]
+
+
+async def test_deck_a_late_at_startup_still_gives_its_playlists(env):
+    """Everything restarted at once, deck A last: only it knows the playlist (Spotify)."""
+    e = env
+    e.party.add_fallback("subidy:playlist:fb", "FB", 1)  # deck B sees it empty, like Spotify playlists
+    e.a.down = True
+    for _ in range(4):
+        await e.tick()
+    assert e.party.now_playing is None
+    e.a.down = False
+    e.clock.t += DOWN_RETRY_S
+    for _ in range(4):
+        await e.tick()
+    assert e.party.now_playing is not None and e.party.now_playing.track == FB

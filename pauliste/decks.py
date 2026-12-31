@@ -41,7 +41,7 @@ class _AnyDeck:
 
     async def _ask(self, method: str, *args):
         p = self._player
-        order = [i for i in (0, 1) if i not in p._down] or [0, 1]
+        order = [i for i in (0, 1) if await p._usable(i)] or [0, 1]  # a deck back since is seen here, even with nothing playing
         for n, i in enumerate(order):
             try:
                 return await getattr(p._deck(i), method)(*args)
