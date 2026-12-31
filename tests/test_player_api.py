@@ -19,12 +19,12 @@ ORIGIN = {"Origin": BASE}
 STATS = {"type": "stats", "buffer_s": 1.4, "underruns": 1}
 
 
-def make(tmp_path, hub):
+def make(tmp_path, hub, **more):
     fake = FakeMopidy()
     resolver = Resolver(fake, httpx.AsyncClient())
     party = Party(TokenBook(), FairQueue(), resolver, Store(tmp_path / "s.json"))
     player = Player(party, fake, resolver, [], listening=hub.listening if hub else None)
-    settings = Settings(host_pin="1234", party_code="fete", cookie_secret="secret", data_dir=str(tmp_path))
+    settings = Settings(host_pin="1234", party_code="fete", cookie_secret="secret", data_dir=str(tmp_path), **more)
     return create_app(settings, party, player, start_player=False, hub=hub)
 
 

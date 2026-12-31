@@ -47,6 +47,7 @@ from .radio import BURST_S, HEADERS, Radio, RadioResponse
 from .ratelimit import RateLimiter
 from .refusals import Refusals
 from .resolve import SEARCH_SOURCES
+from .scenes import Scenes, Screens
 from .spectrum import Analyzer, pcm_client, spectrum_events
 from .stats import compute
 from .youtube_account import AccountError, YouTubeAccount
@@ -166,6 +167,7 @@ async def watch_listeners(radio: Radio, party: Party) -> None:
         await asyncio.sleep(LISTENERS_S)
 
 
+ORDER_MAX = 4096  # characters in a message between screens
 PLAYER_CONTROL_PORT = 6679  # deploy/mopidy/logwatch.py
 WAKE_TRIES, WAKE_RETRY_S = 60, 2.0
 LEAVE_S = 4  # pages keep connections open: the server would wait for them for ever
@@ -239,6 +241,8 @@ def create_app(
 
     health = Health(party.resolver.http, party.resolver.subsonic, settings.status_dir, navidrome=party.resolver.navidrome)
 
+    scenes, screens = Scenes(settings.scenes_dir), Screens()
+    party.scenes = scenes.there
     clips = Clips(party, party.resolver.http, settings.mopidy_url, Path(settings.status_dir) / "clips")
 
     @contextlib.asynccontextmanager
@@ -480,6 +484,67 @@ def create_app(
             return Response(status_code=404)
         return FileResponse(f, media_type="video/mp4", headers={"Cache-Control": "private, max-age=86400"})
 
+    @app.get("/api/scenes")
+    def scene_list(request: Request):
+        if not may_watch(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(scenes.plans(), headers={"Cache-Control": "no-store"})
+
+    @app.api_route("/api/scenes/{film_id}", methods=["GET", "HEAD"])
+    def scene(request: Request, film_id: str):
+        if not may_watch(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        f = scenes.file(film_id)
+        if f is None:
+            return Response(status_code=404)
+        return FileResponse(f, media_type="video/mp4", headers={"Cache-Control": "private, no-cache"})
+
+    @app.websocket("/api/screens")
+    async def screen_orders(sock: WebSocket):
+        # The HTTP gate does not see WebSockets: check origin and session here.
+        origin = urlsplit(sock.headers.get("origin", "")).netloc
+        if not origin or origin != sock.headers.get("host"):
+            await sock.close()
+            return
+        await sock.accept()
+        if not may_watch(sock):
+            await sock.close(4401)
+            return
+        me = screens.join(lead=False, sound=False)
+
+        async def send() -> None:
+            while True:
+                await sock.send_json(await me.out.get())
+
+        async def receive() -> None:
+            while True:
+                text = await sock.receive_text()
+                try:
+                    message = json.loads(text) if len(text) <= ORDER_MAX else None
+                except ValueError:
+                    message = None
+                kind = message.get("type") if isinstance(message, dict) else None
+                if kind == "ping":  # at once, ahead of the orders: the page sets its clock on it
+                    await sock.send_json({"type": "pong", "t": message.get("t"), "server": time.time()})
+                elif kind == "hello":
+                    screens.change(me, lead=message.get("lead") is True, sound=message.get("sound") is True)
+                elif kind == "cue":
+                    screens.cue(me, message)
+
+        async def until_closed(work: Awaitable[None]) -> None:
+            try:
+                await work
+            except (WebSocketDisconnect, RuntimeError):
+                pass
+            group.cancel_scope.cancel()  # either side ending ends both
+
+        try:
+            async with anyio.create_task_group() as group:
+                group.start_soon(until_closed, send())
+                group.start_soon(until_closed, receive())
+        finally:
+            screens.leave(me)
+
     @app.get("/api/art")
     async def cover(request: Request, uri: str = "", artist: str = "", title: str = ""):
         """A cover for a track that came without one: Subsonic's own, else Deezer's."""
@@ -690,6 +755,9 @@ def create_app(
     # ---- laptop playing the sound --------------------------------------
     def may_play(conn: Request | WebSocket) -> bool:
         return hmac.compare_digest(conn.cookies.get("player", "").encode(), player_cookie.encode())
+
+    def may_watch(conn: Request | WebSocket) -> bool:  # the scenes: the PIN, never the party's code alone
+        return may_play(conn) or hmac.compare_digest(conn.cookies.get("host", "").encode(), host_cookie.encode())
 
     @app.post("/api/player/login")
     async def player_login(request: Request, body: dict = Body(...)):

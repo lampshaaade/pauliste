@@ -95,6 +95,7 @@ class Party:
         self.theme = "neon"
         self.visualizer = False  # the TV shows the clips, transformed, instead of its theme
         self.visual_style = "auto"
+        self.scenes = False  # films of our own for tracks without a clip (see scenes.py)
         self.clips: dict[str, str] = {}  # track URI -> its clip, ready to show (see clips.py)
         self.now_playing_since: float | None = None
         self.paused_at: float | None = None  # paused by the host
@@ -510,6 +511,7 @@ class Party:
             "visualizer": {"on": self.visualizer, "style": self.visual_style},
             "clip": self.clips.get(self.now_playing.track.uri) if self.now_playing else None,
             "clips": sorted(self.clips.values()),  # the next one is loaded ahead
+            "scenes": self.scenes,
             "now_playing_since": self.now_playing_since,
             "paused_at": self.paused_at,
             "server_time": self.clock(),
