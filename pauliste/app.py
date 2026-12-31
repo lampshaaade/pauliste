@@ -25,6 +25,7 @@ import httpx
 import segno
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 
 from . import asleep, i18n
@@ -69,6 +70,32 @@ RADIO_HOST_PUBLIC = ("/healthz", "/i18n.js", "/radio.mp3", "/radio.m3u", "/pauli
 PRESENCE_S = 1.0
 LISTENERS_S = 30.0
 SAVE_DELAY_S = 1.0  # party snapshots: one write per second at most
+
+
+def readable(value):
+    """JSON may hold halves of characters ("\\ud800") that nothing can write afterwards: neither the save nor a page."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "ignore").decode()
+    if isinstance(value, list):
+        return [readable(v) for v in value]
+    if isinstance(value, dict):
+        return {readable(k): readable(v) for k, v in value.items()}
+    return value
+
+
+class ReadableRequest(Request):
+    async def json(self):
+        return readable(await super().json())
+
+
+class ReadableRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            return await handler(ReadableRequest(request.scope, request.receive))
+        return handle
+
 
 NO_CODE_HTML = """<!doctype html><html lang="fr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Pauliste</title>
@@ -231,7 +258,8 @@ def create_app(
     radio_host = urlsplit(settings.radio_url).hostname if settings.radio_url else None
     player_urls = [u for u in (settings.mopidy_url, settings.mopidy_url_b) if u]
     login_limit = RateLimiter(5, 60)
-    wrong_pins = RateLimiter(20, 600)  # from everywhere together: many addresses do not make more guesses
+    wrong_pins = RateLimiter(20, 600)  # from everywhere together; beyond, each address gets fewer tries, but nobody is locked out
+    slow_login = RateLimiter(1, 60)
     code_limit = RateLimiter(10, 60)  # wrong party codes
 
     def may_listen(value: str) -> bool:
@@ -278,6 +306,7 @@ def create_app(
         party.flush()  # the last grouped changes
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.router.route_class = ReadableRoute
     app.state.health = health
     app.state.playing = app.state.waker = None  # tasks that standby stops
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -539,8 +568,8 @@ def create_app(
             while True:
                 text = await sock.receive_text()
                 try:
-                    message = json.loads(text) if len(text) <= ORDER_MAX else None
-                except ValueError:
+                    message = readable(json.loads(text)) if len(text) <= ORDER_MAX else None
+                except (ValueError, RecursionError):
                     message = None
                 kind = message.get("type") if isinstance(message, dict) else None
                 if kind == "ping":  # at once, ahead of the orders: the page sets its clock on it
@@ -559,7 +588,7 @@ def create_app(
         async def until_closed(work: Awaitable[None]) -> None:
             try:
                 await work
-            except (WebSocketDisconnect, RuntimeError):
+            except (WebSocketDisconnect, RuntimeError, KeyError):  # KeyError: bytes instead of text
                 pass
             group.cancel_scope.cancel()  # either side ending ends both
 
@@ -812,7 +841,7 @@ def create_app(
         async def until_closed(work: Awaitable[None]) -> None:
             try:
                 await work
-            except (WebSocketDisconnect, RuntimeError):
+            except (WebSocketDisconnect, RuntimeError, KeyError):  # KeyError: bytes instead of text
                 pass
             group.cancel_scope.cancel()  # either side ending ends both
 
@@ -821,7 +850,7 @@ def create_app(
             async with anyio.create_task_group() as group:
                 group.start_soon(until_closed, send_audio(sock, listener))
                 group.start_soon(until_closed, receive_stats(sock, hub, listener))
-        except (WebSocketDisconnect, RuntimeError):
+        except (WebSocketDisconnect, RuntimeError, KeyError):  # KeyError: bytes instead of text
             pass
         finally:
             hub.detach(listener)
@@ -869,7 +898,8 @@ def create_app(
             raise HTTPException(401, "PIN requis")
 
     def pin_login(request: Request, body: dict, cookie: str, value: str) -> Response:
-        if not wrong_pins.allowed("all") or not login_limit.hit(client_ip(request)):
+        limit = login_limit if wrong_pins.allowed("all") else slow_login
+        if not limit.hit(client_ip(request)):
             return JSONResponse({"error": "slow_down"}, status_code=429)
         if not hmac.compare_digest(str(body.get("pin", "")).encode(), settings.host_pin.encode()):
             wrong_pins.hit("all")
@@ -916,13 +946,13 @@ def create_app(
         data["party_url"] = f"{settings.public_url}/?code={settings.party_code}"
         data["health"] = health.warnings()
         data["next_ready"] = player.next_status()
-        data["blocked"] = {"code": code_limit.blocking, "pin": login_limit.blocking or wrong_pins.blocking}
+        data["blocked"] = {"code": code_limit.blocking, "pin": login_limit.blocking or slow_login.blocking}
         return data
 
     @app.post("/api/host/unblock", dependencies=[host])
     async def host_unblock():
         """Too many wrong codes, typed in good faith: at a party, all the guests share one address."""
-        for limit in (code_limit, login_limit, wrong_pins):
+        for limit in (code_limit, login_limit, slow_login, wrong_pins):
             limit.clear()
         return {"ok": True}
 

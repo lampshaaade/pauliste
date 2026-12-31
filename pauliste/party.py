@@ -117,7 +117,7 @@ class Party:
 
     # ---- guests -------------------------------------------------------
     def join(self, device_id: str, name: str) -> Guest:
-        name = (name or "").strip()
+        name = (name or "").encode("utf-8", "ignore").decode().strip()
         if not 1 <= len(name) <= MAX_NAME:
             raise ValueError(tr("Le pseudo doit faire entre 1 et {max} caractères", max=MAX_NAME))
         gid = self._devices.get(device_id)

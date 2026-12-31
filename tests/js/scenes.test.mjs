@@ -153,3 +153,9 @@ test("silence does not stop the shots, nor hurry them", () => {
   const shots = shotsOf(play(new Director(readFilms(plans()), { random: dice(8) }), 60, () => new Array(48).fill(0)));
   assert.ok(shots.length >= 3 && shots.length < 30, `${shots.length} shots`);
 });
+
+test("tempo: another number of bars does not lose it", () => {
+  const tempo = new Tempo();
+  for (let i = 0; i < 20 * 60; i++) tempo.feed(new Array(i < 600 ? 48 : 120).fill(Math.exp(-((i / 30) % 1) * 5)), T0 + i / 60);
+  assert.ok([120, 60].some((bpm) => Math.abs(tempo.bpm / bpm - 1) < .03), `${tempo.bpm} bpm`);
+});

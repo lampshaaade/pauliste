@@ -56,6 +56,7 @@ function resize() {
 window.addEventListener("resize", resize);
 
 function frame(t) {
+  requestAnimationFrame(frame); // first: an error costs a picture, not the screen
   const heard = sound && sound.levels(theme && theme.bands);
   if (heard && !SCREENS.offset) viz.target = heard;
   showDue();
@@ -93,7 +94,6 @@ function frame(t) {
     theme.draw(ctx, canvas.width, canvas.height, viz, t);
     ctx.restore();
   }
-  requestAnimationFrame(frame);
 }
 
 // ---- theme switching ---------------------------------------------------

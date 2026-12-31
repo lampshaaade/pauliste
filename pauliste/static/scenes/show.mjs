@@ -63,8 +63,9 @@ export class Show {
     if (this.closed) return;
     if (plans.length) {
       this.films = new Films(plans, { onChange: () => this.page.changed() });
-      this.director = new Director(readFilms(plans), { rested: load("scenes-rested", []), remember: (x) => save("scenes-rested", x) });
-      this.director.listener = (o) => { this._apply(o); this._send(o); };
+      const films = readFilms(plans);
+      if (films.length) this.director = new Director(films, { rested: load("scenes-rested", []), remember: (x) => save("scenes-rested", x) });
+      if (films.length) this.director.listener = (o) => { this._apply(o); this._send(o); };
       this.titles = new Map(plans.map((p) => [p.id, p.title]));
     }
     this.track = undefined;

@@ -24,6 +24,7 @@ export class Tempo {
   /** Bars heard at time t (s). True on a beat. */
   feed(bars, t) {
     let rise = 0, low = 0;
+    if (this.before && this.before.length !== bars.length) this.before = null; // other bars: nothing to compare
     if (this.before) for (let i = 0; i < bars.length; i++) {
       const up = Math.max(0, bars[i] - this.before[i]);
       rise += up * (i < 10 ? 2.5 : 1);

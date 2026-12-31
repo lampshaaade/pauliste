@@ -49,7 +49,7 @@ export class Link {
   _connect() {
     const ws = this.ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/screens`);
     ws.onopen = () => {
-      this.open = true;
+      this.open = this.anew = true;
       this.tries = 0;
       this.heard = performance.now();
       this.onWord({ type: "watching", n: 0 }); // the server says it again if there are any
@@ -60,6 +60,7 @@ export class Link {
       const m = JSON.parse(data), here = performance.now() / 1000;
       this.heard = performance.now();
       if (m.type === "pong") {
+        if (this.anew) { this.anew = false; this.samples = []; } // a computer back from sleep: its clock had stopped
         this.samples.push({ trip: here - m.t, offset: m.server - (here + m.t) / 2 });
         if (this.samples.length > PINGS) this.samples.shift();
         this.offset = bestOffset(this.samples);

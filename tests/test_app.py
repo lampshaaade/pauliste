@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -203,14 +204,27 @@ async def test_host_login_rate_limited(env):
     assert (await client.post("/api/host/login", json={"pin": "1234"})).status_code == 429
 
 
-async def test_wrong_pins_are_limited_from_all_addresses_together(env):
+async def test_many_wrong_pins_slow_everyone_down_but_lock_nobody_out(env):
     client, *_ = env
     async def login(n, pin):
         return (await client.post("/api/host/login", json={"pin": pin}, headers={"X-Forwarded-For": f"203.0.113.{n}"})).status_code
-    assert await login(0, "1234") == 200
     assert [await login(n, "0000") for n in range(1, 21)] == [401] * 20
-    assert await login(99, "1234") == 429  # even the right one, from an address never seen
-    assert (await client.get("/api/host/state")).status_code == 200  # who was in stays in
+    assert [await login(50, "0000"), await login(50, "0000")] == [401, 429]  # one try a minute now
+    assert await login(99, "1234") == 200  # the host still gets in
+
+
+async def test_half_characters_do_not_break_the_party(env):
+    client, party, *_ = env
+    await joined(client)
+    half = lambda path, text: client.post(path, content=text.encode(), headers={"Content-Type": "application/json"})
+    assert (await half("/api/join", '{"name": "\\ud800"}')).status_code == 400  # nothing left of it
+    assert (await half("/api/join", '{"name": "Zo\\ud800\\u00e9"}')).status_code == 200
+    assert (await half("/api/add", '{"text": "\\ud800"}')).status_code < 500
+    assert (await half("/api/host/login", '{"pin": "\\ud800"}')).status_code == 401
+    await client.post("/api/host/login", json={"pin": "1234"})
+    state = await client.get("/api/host/state")
+    assert state.status_code == 200 and "Zoé" in state.text
+    json.dumps(party.public_state(), ensure_ascii=False).encode()
 
 
 async def test_the_host_unblocks_codes_typed_wrong(env):

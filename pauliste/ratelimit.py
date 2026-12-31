@@ -6,6 +6,8 @@ import time
 from collections import defaultdict, deque
 from typing import Callable
 
+KEYS = 2000  # beyond, those with nothing left to count are forgotten
+
 
 class RateLimiter:
     def __init__(self, max_events: int, window_s: float, clock: Callable[[], float] = time.monotonic):
@@ -17,6 +19,9 @@ class RateLimiter:
     def hit(self, key: str) -> bool:
         """Record one event for key; False if the limit is already reached."""
         now = self.clock()
+        if len(self._events) > KEYS:
+            for k in [k for k, q in self._events.items() if not q or now - q[-1] >= self.window_s]:
+                del self._events[k]
         q = self._events[key]
         while q and now - q[0] >= self.window_s:
             q.popleft()

@@ -358,7 +358,10 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(
   function perform(p, late) {
     const { reel } = shown;
     if (reel && p.pos != null) {
-      if (reel.ready && late < .5 && Math.abs(reel.next - p.pos) < .5) reel.cut();
+      if (reel.ready && Math.abs(reel.next - p.pos) < .5) {
+        reel.cut();
+        if (late >= .5) reel.video.currentTime = (p.pos + late) % (reel.video.duration || 1e9);
+      }
       else { // arrived in the middle
         const side = reel.live, v = reel.video;
         v.addEventListener("seeked", () => { if (!reel.closed) { reel._dark(v); reel.gains[side] = reel.gain; } }, { once: true });
@@ -426,6 +429,7 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(
   function obey(order) { // null: this screen decides again
     const changed = !guide !== !order;
     if (order) {
+      order = { ...order, at: order.at ?? (clock ? clock() : 0) }; // a page from before the cuts were planned
       cuts = Math.max(cuts, order.cut);
       if (order.cut !== current?.cut && !plans.some((p) => p.cut === order.cut)) plans = [...plans, order].slice(-8);
     } else plans = [];

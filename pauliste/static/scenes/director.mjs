@@ -267,6 +267,7 @@ export class Director {
   refuse(film) {
     if (this.bad.has(film) || this.films.length - this.bad.size <= 1) return;
     this.bad.add(film);
+    if (!this.track) return;
     if (this.trio && this.trio.every((f) => this.bad.has(f.id))) this.trio = this._pickFilms(0);
     this.spares = this.spares.filter((s) => s.film !== film);
     this._refill();
@@ -279,7 +280,7 @@ export class Director {
       mode: "scenes", version: this.version, track: this.track, start: this.start, end: this.end, paused: this.pausedAt,
       films: this.trio.map((f) => f.id), ahead: this.ahead.map((f) => f.id), level: this.level,
       beat: { n: this.beat, at: this.beatAt, period: this._period },
-      events: [...done, ...this.events.filter((e) => !e.done)].map((e) => ({ at: e.at, effect: e.effect, seed: r3(e.seed), loop: e.loop, kick: e.kick, fade: e.fade, shot: shot(e.shot) })),
+      events: [...done, ...this.events.filter((e) => !e.done)].map((e) => ({ at: e.at, effect: e.effect, seed: r3(e.seed), loop: e.loop, stutter: [0, 0], kick: e.kick, fade: e.fade, shot: shot(e.shot) })),
       spares: this.spares.map(shot),
     };
   }

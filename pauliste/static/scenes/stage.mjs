@@ -193,7 +193,9 @@ export class Stage {
 
   apply(order) {
     if (!this.order || order.track !== this.order.track) this.since = null;
-    this.order = order;
+    // An order only tells what is to come and the last cut made: a screen that shows late still has older ones to do.
+    const late = (this.order?.events || []).filter((e) => e.at < order.events[0].at && e.at > (this.event?.at ?? -Infinity)).slice(-6);
+    this.order = order = { ...order, events: [...late, ...order.events] };
     const needed = new Map([...order.events.map((e) => e.shot), ...order.spares].map((s) => [s.key, s]));
     for (const x of this.videos) if (x.shot && needed.has(x.shot.key)) { x.shot = needed.get(x.shot.key); needed.delete(x.shot.key); x.keep = true; } else x.keep = x === this.shown;
     for (const shot of needed.values()) {

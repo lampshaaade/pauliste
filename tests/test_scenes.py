@@ -208,6 +208,19 @@ def test_orders_through_the_server(client):
         assert b.receive_json() == {"type": "cue", "film": "one", "at": 12.5}
 
 
+def test_what_cannot_be_written_never_reaches_the_others(client):
+    login(client)
+    with screens(client) as a, screens(client) as b:
+        a.receive_json(), b.receive_json()
+        a.send_json({"type": "hello", "lead": True, "sound": False})
+        a.receive_json()
+        a.send_text('{"type": "cue", "film": "x\\ud800"}')
+        assert b.receive_json() == {"type": "cue", "film": "x"}
+        b.send_bytes(b"bytes")  # only its sender is let go
+        a.send_json({"type": "ping", "t": 1})
+        assert a.receive_json()["type"] == "pong"
+
+
 def test_the_screen_knows_there_are_scenes(tmp_path, folder):
     for more, there in (({"scenes_dir": str(folder)}, True), ({}, False)):
         party = party_of(tmp_path)
