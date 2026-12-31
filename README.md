@@ -60,6 +60,9 @@ The app speaks English and French: set `UI_LANG: en` in `compose.yml` (French is
 - Six themes.
 - A visualizer, one click away (or the `V` key, or `/host`): the track's official clip cut on the beat and turned into
   moving pictures, in three styles (two take turns, the LED wall is picked in `/host`). Without a clip, the cover gets the same treatment.
+- Under "Options", the visualizer opens in a window of its own, for a second screen. On a second computer, `/screen?copie`
+  shows the same pictures at the same time, without the sound (it asks for the PIN). The `S` key shows a test card, to set
+  picture and sound together.
 - If the laptop drops off, the music pauses and picks up when it comes back.
 - "Listen to the radio" plays the sound on that page too, on as many devices as you like (see [Radio](#radio)).
 
@@ -147,7 +150,23 @@ To try it on one machine without HTTPS, set `PUBLIC_URL=http://localhost:8000` a
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | `mopidy.env` | empty | Mopidy-Spotify credentials ([get them here](https://mopidy.com/ext/spotify/#authentication)). |
 | `YOUTUBE_CACHE_MB` | `mopidy.env` | 250 | YouTube cache per player, in MB (0 = no limit). The oldest downloads go first; the last 7 hours are always kept. |
 | `CLIPS_MB` | `mopidy.env` | 300 | Clips kept for the visualizer, in MB (0 = covers only). Downloaded only while it is on. |
+| `SCENES_DIR` | `compose.yml` | empty | A folder of your own films for the visualizer, see [Scenes](#scenes). |
 | `IOS_SHORTCUT_URL` | `pauliste.env` | empty | iPhone shortcut for sharing from Spotify or Deezer, see [docs/ios-shortcut.en.md](docs/ios-shortcut.en.md). |
+
+### Scenes
+
+Tracks without a clip can show scenes of your own, cut on the beat: three films per track, resting for the next ten.
+Nothing is supplied: put your films in a folder, with their list, and mount it read-only.
+
+```
+scenes/plans.json        [{"id": "my-film", "shots": [[0.1, 4.5, 0.8, 1, 0.5]], "vif": [12.5]}]
+scenes/films/my-film.mp4
+```
+
+A shot is its start and end (s), its movement (0 to 1), a gain for dark pictures, and where the action is (0 left, 1 right).
+`vif` is how lively each shot is, compared with the others. Two films with the same `"family"` never share a track.
+In `compose.yml`, set `SCENES_DIR: /scenes` and add the volume `./scenes:/scenes:ro`. The films are only sent to a screen
+that gave the PIN, never to a guest. Each screen keeps the next ones ahead (1.5 GB at most, or all of them under "Options").
 
 ### YouTube account (optional)
 

@@ -273,7 +273,8 @@ export class Stage {
     if (!o) return;
     this._listen(bars, dt);
     this.kick *= Math.exp(-dt * 6);
-    const event = o.events.filter((e) => e.at <= now).at(-1) || (this.shown && this.event) || o.events[0];
+    const clock = o.paused !== null ? Math.min(now, o.paused) : now; // nothing planned happens during a pause
+    const event = o.events.filter((e) => e.at <= clock).at(-1) || (this.shown && this.event) || o.events[0];
     if (event !== this.event && (!this.event || event.at !== this.event.at || event.effect !== this.event.effect)) { if (event.kick) this.kick = event.kick; }
     this.event = event;
     this._follow(event, now);

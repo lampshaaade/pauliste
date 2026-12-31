@@ -58,6 +58,7 @@ services:
     environment:
       # RADIO_URL: https://radio.example.org   # facultatif : adresse à part pour la page radio
       # RADIO_OPEN: "1"                       # facultatif : l'adresse suffit pour écouter, sans lien d'invitation
+      # SCENES_DIR: /scenes                   # facultatif : tes propres films pour le visualizer (voir README)
       UI_LANG: fr                    # fr ou en : langue des pages / language of the pages
       MOPIDY_URL: http://mopidy:6680
       AUDIO_SOURCE: mopidy:5556
@@ -70,6 +71,7 @@ services:
       - pauliste_data:/data
       # Facultatif : laisse l'hôte créer une vraie playlist (non répertoriée) sur le compte YouTube de cookies.txt
       # - ./youtube:/etc/pauliste/youtube:ro
+      # - ./scenes:/scenes:ro
       - status:/var/lib/pauliste-status:ro
     depends_on:
       - mopidy

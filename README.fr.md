@@ -62,6 +62,9 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
 - Six thèmes au choix.
 - Un visualizer à un clic (ou touche `V`, ou depuis `/host`) : le clip officiel du titre, coupé au rythme et transformé, en
   trois styles (deux alternent, le mur de LED se choisit dans `/host`). Sans clip, la pochette passe par les mêmes effets.
+- Dans « Options », le visualizer s'ouvre dans sa propre fenêtre, pour un second écran. Sur un second ordinateur,
+  `/screen?copie` montre les mêmes images au même moment, sans le son (le PIN est demandé). La touche `S` affiche une mire,
+  pour accorder l'image et le son.
 - Si le laptop se déconnecte, la musique se met en pause et reprend à son retour.
 
 ### Sources musicales
@@ -149,7 +152,24 @@ dans `pauliste.env`.
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | `mopidy.env` | vide | Identifiants Mopidy-Spotify ([à obtenir ici](https://mopidy.com/ext/spotify/#authentication)). |
 | `YOUTUBE_CACHE_MB` | `mopidy.env` | 250 | Cache YouTube par lecteur, en Mo (0 = sans limite). Les plus anciens téléchargements partent en premier ; ceux des 7 dernières heures restent. |
 | `CLIPS_MB` | `mopidy.env` | 300 | Clips gardés pour le visualizer, en Mo (0 = pochettes seulement). Téléchargés seulement quand il est allumé. |
+| `SCENES_DIR` | `compose.yml` | vide | Un dossier de films à toi pour le visualizer, voir [Scènes](#scènes). |
 | `IOS_SHORTCUT_URL` | `pauliste.env` | vide | Raccourci iPhone pour partager depuis Spotify ou Deezer, voir [docs/ios-shortcut.md](docs/ios-shortcut.md). |
+
+### Scènes
+
+Les titres sans clip peuvent montrer des scènes à toi, coupées sur le rythme : trois films par titre, au repos pendant les
+dix suivants. Rien n'est fourni : mets tes films dans un dossier, avec leur liste, et monte-le en lecture seule.
+
+```
+scenes/plans.json        [{"id": "mon-film", "shots": [[0.1, 4.5, 0.8, 1, 0.5]], "vif": [12.5]}]
+scenes/films/mon-film.mp4
+```
+
+Un plan, c'est son début et sa fin (s), son mouvement (0 à 1), un gain pour les images sombres, et l'endroit de l'action
+(0 à gauche, 1 à droite). `vif` dit à quel point chaque plan bouge, par rapport aux autres. Deux films de même `"family"`
+ne passent jamais sur le même titre. Dans `compose.yml`, mets `SCENES_DIR: /scenes` et ajoute le volume
+`./scenes:/scenes:ro`. Les films ne sont envoyés qu'à un écran qui a donné le PIN, jamais à un invité. Chaque écran garde
+les suivants d'avance (1,5 Go au plus, ou tous dans « Options »).
 
 ### Compte YouTube (facultatif)
 
