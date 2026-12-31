@@ -29,3 +29,11 @@ class RateLimiter:
         """Whether hit() would pass, without recording anything."""
         q = self._events.get(key)
         return not q or sum(self.clock() - t < self.window_s for t in q) < self.max_events
+
+    @property
+    def blocking(self) -> bool:
+        """Whether someone is refused now."""
+        return any(not self.allowed(key) for key in list(self._events))
+
+    def clear(self) -> None:
+        self._events.clear()

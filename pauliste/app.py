@@ -916,7 +916,15 @@ def create_app(
         data["party_url"] = f"{settings.public_url}/?code={settings.party_code}"
         data["health"] = health.warnings()
         data["next_ready"] = player.next_status()
+        data["blocked"] = {"code": code_limit.blocking, "pin": login_limit.blocking or wrong_pins.blocking}
         return data
+
+    @app.post("/api/host/unblock", dependencies=[host])
+    async def host_unblock():
+        """Too many wrong codes, typed in good faith: at a party, all the guests share one address."""
+        for limit in (code_limit, login_limit, wrong_pins):
+            limit.clear()
+        return {"ok": True}
 
     @app.post("/api/host/skip", dependencies=[host])
     async def host_skip(body: dict | None = Body(None)):

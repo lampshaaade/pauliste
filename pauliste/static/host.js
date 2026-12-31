@@ -242,6 +242,10 @@ function render(s) {
   const screen = new URL(s.party_url);
   screen.pathname = "/screen";
   $("screen-url").textContent = screen.href;
+  const { code, pin } = s.blocked || {};
+  $("blocked").classList.toggle("hidden", !code && !pin);
+  $("blocked-text").textContent = pin ? tr("Trop de PIN faux : la connexion hôte est bloquée pour l'instant.")
+    : tr("Trop de codes faux : des invités ne peuvent pas entrer pour l'instant.");
   $("closed").textContent = s.closed ? tr("Rouvrir") : tr("Fermer la soirée");
   $("closed").classList.toggle("danger", !s.closed);
   $("closed-state").textContent = s.closed ? tr("fermé : plus personne n'ajoute") : tr("ouvert");
@@ -285,6 +289,7 @@ $("visu").addEventListener("click", () => {
   const on = !state.visualizer.on;
   act("/api/host/visualizer", { on }, on ? tr("Visualizer affiché sur l'écran") : tr("L'écran revient à son thème"));
 });
+$("unblock").addEventListener("click", () => act("/api/host/unblock", {}, tr("Débloqué : les codes peuvent être retapés")));
 $("visu-style").addEventListener("change", (e) => { act("/api/host/visualizer", { style: e.target.value }, tr("Style du visualizer changé")); e.target.blur(); });
 $("theme").addEventListener("change", (e) => act("/api/host/theme", { theme: e.target.value }, tr("Thème de l'écran changé")));
 

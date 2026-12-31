@@ -213,6 +213,24 @@ async def test_wrong_pins_are_limited_from_all_addresses_together(env):
     assert (await client.get("/api/host/state")).status_code == 200  # who was in stays in
 
 
+async def test_the_host_unblocks_codes_typed_wrong(env):
+    client, *_ = env
+    async with httpx.AsyncClient(transport=client._transport, base_url=BASE) as guest:
+        assert (await guest.post("/api/host/unblock", json={})).status_code == 401
+        await client.post("/api/host/login", json={"pin": "1234"})
+        assert (await client.get("/api/host/state")).json()["blocked"] == {"code": False, "pin": False}
+        for _ in range(10):
+            await guest.get("/?code=faux")
+        for _ in range(5):
+            await guest.post("/api/host/login", json={"pin": "0000"})
+        assert (await guest.get("/?code=fete")).status_code == 429
+        assert (await client.get("/api/host/state")).json()["blocked"] == {"code": True, "pin": True}
+        assert (await client.post("/api/host/unblock", json={})).status_code == 200
+        assert (await client.get("/api/host/state")).json()["blocked"] == {"code": False, "pin": False}
+        assert (await guest.get("/?code=fete")).status_code == 303
+        assert (await guest.post("/api/host/login", json={"pin": "1234"})).status_code == 200
+
+
 async def test_add_rate_limited_per_device(env):
     client, *_ = env
     await joined(client)
