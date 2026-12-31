@@ -8,6 +8,7 @@ const VISU = (() => {
   const STYLES = ["cuts", "kaleido", "leds"];
   const TURNS = 2; // the first ones take turns; the LED wall only shows when the host picks it
   const MIN_CUT_S = 1.4, MAX_CUT_S = 7; // never a strobe, never a frozen shot
+  const LIGHT = 0.4, MAX_GAIN = 2.2; // how bright a shot should be, and how far a dark one is lifted
   const KICK = 0.07, WIDTH = 1280, BIG_TITLE_MS = 8000;
 
   const VS = `#version 300 es
@@ -17,12 +18,12 @@ precision highp float;
 in vec2 uv; out vec4 o;
 uniform sampler2D src, prev, spec;
 uniform vec2 res, size; uniform vec3 view; // view: centre and width of the part of the picture shown
-uniform float bars, t, bass, energy, hit, seed; uniform int style;
+uniform float bars, gain, t, bass, energy, hit, seed; uniform int style;
 #define PI 3.14159265
 vec2 cover(vec2 u) { float a = (res.x / res.y) / (size.x / size.y); u -= .5; if (a > 1.) u.y /= a; else u.x *= a; return u; }
 vec3 pic(vec2 u) {
   u = cover(u) * view.z + view.xy; u = 1. - abs(1. - mod(u, 2.)); // mirrored past its edges
-  return texture(src, vec2(u.x, bars + (1. - u.y) * (1. - 2. * bars))).rgb;
+  return 1. - pow(1. - texture(src, vec2(u.x, bars + (1. - u.y) * (1. - 2. * bars))).rgb, vec3(gain)); // dark shots lifted, whites kept
 }
 float lum(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
 vec3 hue(float h) { return .5 + .5 * cos(2. * PI * (h + vec3(0., .33, .67))); }
@@ -35,13 +36,13 @@ void main() {
     q = q * (1. - .05 * bass - .10 * hit) * .94 + .5; vec2 s = c * (.012 * bass + .05 * hit);
     col = vec3(pic(q + s).r, pic(q).g, pic(q - s).b);
     vec3 tint = mix(hue(seed + .55), hue(seed + .05), smoothstep(.1, .9, lum(col)));
-    col = mix(col, lum(col) * tint * 1.7, .45); col = pow(col, vec3(1.12)) * 1.15;
+    float l = lum(col); col = mix(col, l * tint * 1.7, .45); col *= clamp(l / max(lum(col), .01), 1., 1.7) * 1.08; // the tint takes no light away
     col = max(col, texture(prev, .5 + c * .985).rgb * (.78 * hit));
   } else if (style == 1) { // kaleidoscope, with trails
     vec2 q = c * vec2(ar, 1.); float r = length(q), a = atan(q.y, q.x) + t * .05, w = 2. * PI / (6. + 2. * floor(seed * 3.));
     a = abs(mod(a, w) - w * .5); float k = r * (.9 - .15 * bass);
     col = pic(vec2(cos(a), sin(a)) * k + vec2(.5 + .12 * sin(t * .11), .5 + .12 * cos(t * .13)));
-    col = mix(vec3(lum(col)), col, 1.6) * 1.2;
+    float l = lum(col); col = mix(vec3(l), col, 1.6) * mix(1.2, .88, smoothstep(.35, .9, l)); // white clips do not dazzle
     col += hue(k * 1.2 - t * .06 + seed) * band(k * 1.1) * .45 * smoothstep(.05, .5, k);
     col = mix(max(col, texture(prev, .5 + c * .982).rgb * .93), col, .35);
   } else { // LED wall: the spectrum lights its columns
@@ -57,7 +58,7 @@ void main() {
 }`;
   const FINISH = `#version 300 es
 precision highp float; in vec2 uv; out vec4 o; uniform sampler2D img;
-void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q, q)) * (1. - .45 * smoothstep(.45, 0., uv.y)), 1); }`;
+void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .35 * dot(q, q)) * (1. - .25 * smoothstep(.35, 0., uv.y)), 1); }`;
 
   // ---- drawing ----------------------------------------------------------
   class Painter {
@@ -150,6 +151,7 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
       this.live = 0;
       this.ready = false;
       this.bars = 1; // black bars of the picture, as a part of its height
+      this.gains = [1, 1]; // of the shot in each video
       this.closed = false;
       this.probe = small(16, 90);
       this.videos = [0, 1].map(() => Object.assign(document.createElement("video"), { muted: true, playsInline: true, loop: true, preload: "auto", src: url }));
@@ -175,6 +177,7 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
         if (this.closed) return;
         if (!this._dark(v)) break;
       }
+      this.gains[1 - this.live] = this.gain;
       this.next = v.currentTime;
       this.ready = true;
       this.onReady?.();
@@ -188,6 +191,8 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
       let n = 0;
       while (n < 30 && black(n) && black(89 - n)) n++;
       if (n < 30) this.bars = Math.min(this.bars, n ? (n + 1) / 90 : 0);
+      const light = sum / ((90 - 2 * n) / 90 * d.length / 4 * 765); // without the black bars
+      this.gain = Math.max(1, Math.min(MAX_GAIN, Math.log(1 - LIGHT) / Math.log(1 - Math.min(.9, Math.max(.01, light)))));
       return sum / (d.length / 4 * 765) < 0.08;
     }
     cut() {
@@ -330,7 +335,7 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
       bars = reel.bars > .3 ? 0 : reel.bars;
       size = [v.videoWidth || 16, (v.videoHeight || 9) * (1 - 2 * bars)];
     } else if (moving) view[2] *= 1 - .02 * dt; // slowly closer
-    if (!hidden) painter.draw({ style, size, view, spectrum, bars, t: now % 3600, bass: style === 1 ? calm : bass, energy: viz.energy, hit, seed });
+    if (!hidden) painter.draw({ style, size, view, spectrum, bars, gain: reel ? reel.gains[reel.live] : 1, t: now % 3600, bass: style === 1 ? calm : bass, energy: viz.energy, hit, seed });
   }
 
   // ---- several screens: one decides, the others do the same ----------------
@@ -349,7 +354,11 @@ void main() { vec2 q = uv - .5; o = vec4(texture(img, uv).rgb * (1. - .9 * dot(q
     if (reel) {
       const v = reel.video;
       if (guided && reel.ready && Math.abs(reel.next - guide.pos) < 1) reel.cut();
-      else if (guide.pos != null) v.currentTime = guide.pos; // arrived in the middle
+      else if (guide.pos != null) { // arrived in the middle
+        const side = reel.live;
+        v.addEventListener("seeked", () => { if (!reel.closed) { reel._dark(v); reel.gains[side] = reel.gain; } }, { once: true });
+        v.currentTime = guide.pos;
+      }
     }
     hit = guided ? 1 : 0;
     guided = guide.cut;

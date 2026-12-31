@@ -94,6 +94,8 @@ class Party:
         self.closed = False
         self.theme = "neon"
         self.visualizer = False  # the TV shows the clips, transformed, instead of its theme
+        self.visual_copies = False  # only on the other screens: the main one keeps its theme
+        self.copies_watching = 0  # how many of them show it now
         self.visual_style = "auto"
         self.scenes = False  # films of our own for tracks without a clip (see scenes.py)
         self.clips: dict[str, str] = {}  # track URI -> its clip, ready to show (see clips.py)
@@ -326,10 +328,15 @@ class Party:
         self._changed()
         return True
 
-    def set_visualizer(self, on: bool | None = None, style: str | None = None) -> bool:
+    @property
+    def visualizer_shown(self) -> bool:
+        return self.visualizer and (not self.visual_copies or self.copies_watching > 0)
+
+    def set_visualizer(self, on: bool | None = None, style: str | None = None, copies: bool = False) -> bool:
         if style is not None and style not in VISUAL_STYLES:
             return False
-        self.visualizer = self.visualizer if on is None else bool(on)
+        if on is not None:
+            self.visualizer, self.visual_copies = bool(on), bool(on and copies)
         self.visual_style = style or self.visual_style
         self._changed()
         return True
@@ -508,7 +515,7 @@ class Party:
             "queue": [self._view(i) for i in self.queue.ordered()[:PUBLIC_QUEUE_LEN]] + self._auto_view(),
             "closed": self.closed,
             "theme": self.theme,
-            "visualizer": {"on": self.visualizer, "style": self.visual_style},
+            "visualizer": {"on": self.visualizer, "copies": self.visual_copies, "style": self.visual_style},
             "clip": self.clips.get(self.now_playing.track.uri) if self.now_playing else None,
             "clips": sorted(self.clips.values()),  # the next one is loaded ahead
             "scenes": self.scenes,
@@ -607,6 +614,7 @@ class Party:
             "paused": self.paused_at is not None,
             "theme": self.theme,
             "visualizer": self.visualizer,
+            "visual_copies": self.visual_copies,
             "visual_style": self.visual_style,
             "alerts": list(self.alerts),
             "fallback": [dict(f) for f in self.fallback],
@@ -632,6 +640,7 @@ class Party:
         party.paused_at = party.clock() if d.get("paused") else None
         party.theme = d.get("theme", "neon") if d.get("theme") in THEMES else "neon"
         party.visualizer = bool(d.get("visualizer", False))
+        party.visual_copies = bool(d.get("visual_copies", False))
         party.visual_style = d.get("visual_style") if d.get("visual_style") in VISUAL_STYLES else "auto"
         party.alerts = list(d.get("alerts", []))
         party.fallback = [{"image": None, **f} for f in d.get("fallback", [])]

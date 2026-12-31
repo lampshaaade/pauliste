@@ -4,39 +4,87 @@
 const SCREENS = (() => {
   const query = new URLSearchParams(location.search), copy = query.has("copie");
   const mb = (n) => (n >= 1e9 ? (n / 1e9).toLocaleString(LOCALE, { maximumFractionDigits: 1 }) + " " + tr("Go") : Math.round(n / 1e6) + " " + tr("Mo"));
-  let allowed = false, on = false, show = null, loading = false, last = null, own = null, beeps = null;
+  if (copy) document.documentElement.classList.add("copy");
+  let allowed = false, on = false, shown = false, show = null, loading = false, last = null, own = null, beeps = null;
+  let line = null, delay = 0, watching = 0, seen = -Infinity, test = false, said = null;
+  let theme = copy && sessionStorage.getItem("copy-theme") === "1"; // this copy keeps the theme
+  let offset = Number(localStorage.getItem("visu-offset")) || 0; // s; the picture earlier (+) or later (-)
+  const playing = () => (sound && sound.status === "playing" ? sound : null);
+
+  // ---- the line between the screens: open once the PIN is known, the visualizer on or not ----------------
+  async function connect() {
+    if (line || connect.busy) return;
+    connect.busy = true;
+    try {
+      const { Link } = await import("/static/scenes/link.mjs");
+      line = new Link({
+        guess: () => clockOffset,
+        onLead: () => { said = null; show?.roles(); tick(); },
+        onOrder: (o) => show?.obey(o),
+        onRefused: () => { allowed = false; line.close(); line = null; watching = 0; stop(); },
+        onWord,
+      });
+      tick();
+      start();
+    } catch (e) { console.error(e); } finally { connect.busy = false; options(); }
+  }
+  function onWord(m) {
+    if (m.type === "watching") { watching = m.n; if (m.n) seen = performance.now(); if (state) renderVisu(state); }
+    else if (m.type === "sound" && !line.leading) { delay = m.delay || 0; setTest(!!m.test); }
+    else if (m.type === "ask" && line.leading) { setTest(!!m.test); tick(); }
+  }
+  function tick() { // what the others need to know of this page
+    if (own && own.closed) attach();
+    if (!line) return;
+    if (watching) seen = performance.now();
+    line.role_(!copy, !!playing(), copy && shown);
+    if (!line.leading) return;
+    const now = playing() ? Math.round(playing().delayS() * 1000) / 1000 : 0;
+    if (line.open && (!said || said.test !== test || Math.abs(said.delay - now) > .01)) line.say("sound", said = { delay: now, test });
+    if (line.open === false) said = null;
+  }
+  setInterval(() => { tick(); if (line && state && !!on !== wants(state.visualizer).on) renderVisu(state); }, 1000);
+
+  // ---- which screen shows what: each one its own choice --------------------------------------------------
+  function wants(v) { // on: it runs here; shown: it is on this screen
+    if (copy) return { on: v.on && !theme, shown: v.on && !theme };
+    return { on: v.on && (!v.copies || performance.now() - seen < 15000), shown: v.on && !v.copies };
+  }
+  function choose(want, v) { // what to tell the server, if anything
+    if (!copy) return want ? { on: true, copies: false } : { on: watching > 0, copies: watching > 0 };
+    theme = !want;
+    sessionStorage.setItem("copy-theme", theme ? "1" : "0");
+    return want && !v.on ? { on: true, copies: true } : null;
+  }
 
   // ---- on and off ----------------------------------------------------------
   async function start() {
-    if (show || loading || !on || !allowed) return;
+    if (show || loading || !on || !allowed || !line) return;
     loading = true;
     try {
       const { Show } = await import("/static/scenes/show.mjs");
-      if (!on || show) return;
-      show = new Show($("visu"), { copy, page: {
-        visu: VISU, sound: () => (sound && sound.status === "playing" ? sound : null), delay: () => (copy ? 0 : soundDelay()), guess: () => clockOffset,
-        refused: () => { allowed = false; stop(); }, changed: options,
-      } });
-      show.hide(!!own);
+      if (!on || show || !line) return;
+      show = new Show($("visu"), { copy, link: line, page: { visu: VISU, sound: playing, delay: soundDelay, offset: () => offset, changed: options } });
+      show.hide(!shown);
       if (last) show.update(last);
     } catch (e) { console.error(e); } finally { loading = false; options(); }
   }
-  function stop() { show?.close(); show = null; $("visu").classList.remove("scenes"); closeTest(); options(); }
+  function stop() { show?.close(); show = null; $("visu").classList.remove("scenes"); options(); }
 
-  function set(wanted, s) {
+  function set(wanted, visible, s) {
     last = s;
-    if (wanted !== on) { on = wanted; if (on) start(); else { own?.close(); stop(); $("visu-more").hidden = true; } }
+    if (visible !== shown) { shown = visible; show?.hide(!shown); tick(); }
+    if (wanted !== on) { on = wanted; if (on) start(); else stop(); }
     show?.update(s);
-    $("visu").style.visibility = own ? "hidden" : "";
+    $("visu").style.visibility = shown ? "" : "hidden";
     options();
   }
   /** Draws the scenes when it is their turn. */
   function frame(viz, t) {
-    if (own && own.closed) attach();
     if (!show) return false;
-    const scenes = show.frame(viz.target, t) && !own;
+    const scenes = show.frame(viz.target, t) && shown;
     $("visu").classList.toggle("scenes", scenes);
-    if (own) VISU.on && show.mode === "clip" && VISU.draw(viz, t); // still decides, for the window
+    if (!shown) VISU.on && show.mode === "clip" && VISU.draw(viz, t); // still decides, for the window
     return scenes;
   }
 
@@ -51,13 +99,11 @@ const SCREENS = (() => {
     own = window.open("/screen?copie", "pauliste-visu", "popup," + place);
     if (!own) return;
     $("visu-more").hidden = true;
-    show?.hide(true);
-    if (state) renderVisu(state);
+    if (shown) { seen = performance.now(); setVisu({ on: true, copies: true }); } // it goes there, the theme comes back here
   }
-  function attach() {
+  function attach() { // closed: what it showed comes back here
     own = null;
-    show?.hide(false);
-    if (state) renderVisu(state);
+    if (state && state.visualizer.on && state.visualizer.copies && performance.now() - seen < 5000) setVisu({ on: true, copies: false });
   }
 
   // ---- the copy ------------------------------------------------------------------
@@ -87,18 +133,19 @@ const SCREENS = (() => {
     clearTimeout(quiet.t);
     quiet.t = setTimeout(() => { if ($("sound").hidden) document.body.classList.add("quiet"); }, 3000);
   }
-  function known() { allowed = true; start(); }
+  function known() { allowed = true; connect(); }
 
   // ---- test card: the server's seconds, the same on every screen; the beep where the music is ----------
+  const clock = () => (line ? line.now() : Date.now() / 1000 + clockOffset);
+  function setTest(wanted) { if (wanted === test) return; test = wanted; if (test) openTest(); else closeTest(); }
   function openTest() {
-    if (!show || !$("test").hidden) return;
     $("test").hidden = false;
-    const ctx = !copy && sound && sound.ctx;
+    const ctx = !copy && playing()?.ctx; // the page with the sound is the only one heard
     if (ctx) {
-      let next = Math.ceil(show.now + .3);
+      let next = Math.ceil(clock() + .3);
       beeps = setInterval(() => {
-        while (next < show.now + 1) {
-          const at = ctx.currentTime + next - show.now - (ctx.outputLatency || 0), o = new OscillatorNode(ctx, { frequency: next % 10 ? 880 : 1320 }), g = new GainNode(ctx, { gain: 0 });
+        while (next < clock() + 1) {
+          const at = ctx.currentTime + next - clock() - (ctx.outputLatency || 0), o = new OscillatorNode(ctx, { frequency: next % 10 ? 880 : 1320 }), g = new GainNode(ctx, { gain: 0 });
           if (at > ctx.currentTime) { g.gain.setValueAtTime(.5, at); g.gain.exponentialRampToValueAtTime(.001, at + .09); o.connect(g).connect(ctx.destination); o.start(at); o.stop(at + .1); }
           next++;
         }
@@ -108,25 +155,30 @@ const SCREENS = (() => {
   }
   function closeTest() { $("test").hidden = true; clearInterval(beeps); beeps = null; }
   function drawTest() {
-    if ($("test").hidden || !show) return;
-    const t = show.now + show.offset, n = Math.floor(t), f = t - n;
+    if (!test) return;
+    const t = clock() + offset, n = Math.floor(t), f = t - n;
     $("test").querySelector("b").textContent = n % 10 + 1;
+    $("test").querySelector("time").textContent = new Date(t * 1000).toLocaleTimeString("fr-FR") + "." + String(Math.floor(f * 100)).padStart(2, "0");
     $("test").classList.toggle("flash", f < .1);
     $("test").querySelector("i").style.left = (f < .5 ? 50 + f * 100 : (f - .5) * 100) + "%"; // in the middle on the beep
     requestAnimationFrame(drawTest);
   }
-  const toggleTest = () => ($("test").hidden ? openTest() : closeTest());
+  function toggleTest() { // on every screen at once
+    setTest(!test);
+    if (line && !line.leading) line.say("ask", { test }); else tick();
+  }
+  function setOffset(s) { offset = Math.max(-3, Math.min(3, Math.round(s * 1000) / 1000)); localStorage.setItem("visu-offset", offset); }
 
   // ---- options -------------------------------------------------------------------
   function options() {
-    $("visu-open").hidden = !show;
-    if (!show) { $("visu-more").hidden = true; return; }
-    $("visu-open").style.setProperty("--go", copy ? "0px" : $("visu-go").offsetWidth + 10 + "px");
+    $("visu-open").hidden = !line;
+    if (!line) { $("visu-more").hidden = true; return; }
+    $("visu-open").style.setProperty("--go", $("visu-go").offsetWidth + 10 + "px");
     $("more-window").hidden = copy;
     $("visu-copy").textContent = location.host + "/screen?copie";
-    const ms = Math.round(show.offset * 1000);
+    const ms = Math.round(offset * 1000);
     $("offset-text").textContent = !ms ? tr("Image et son : aucun décalage") : ms > 0 ? tr("Image avancée de {n} ms", { n: ms }) : tr("Image retardée de {n} ms", { n: -ms });
-    const films = show.films;
+    const films = show?.films;
     $("more-films").hidden = !films || !films.possible;
     if (!films) return;
     const done = films.here >= films.total;
@@ -146,7 +198,7 @@ const SCREENS = (() => {
     $("visu-open").addEventListener("click", () => { $("visu-more").hidden = !$("visu-more").hidden; $("visu-open").setAttribute("aria-expanded", String(!$("visu-more").hidden)); options(); });
     $("visu-detach").addEventListener("click", detach);
     $("offset-test").addEventListener("click", (e) => { toggleTest(); e.target.blur(); });
-    for (const b of document.querySelectorAll("#visu-more [data-ms]")) b.addEventListener("click", () => { show?.setOffset(show.offset + b.dataset.ms / 1000); options(); });
+    for (const b of document.querySelectorAll("#visu-more [data-ms]")) b.addEventListener("click", () => { setOffset(offset + b.dataset.ms / 1000); options(); });
     $("films-all").addEventListener("click", async () => {
       const ok = await show.films.all(!show.films.keepAll);
       $("films-problem").hidden = ok;
@@ -154,21 +206,21 @@ const SCREENS = (() => {
       options();
     });
     $("films-erase").addEventListener("click", () => show.films.erase());
-    if (copy) $("visu-go").remove();
     document.addEventListener("keydown", (e) => {
-      if (!show || e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === "INPUT") return;
+      if (!line || e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === "INPUT") return;
       const key = e.key.toLowerCase(), step = e.shiftKey ? .1 : .01;
       if (key === "s") toggleTest();
       else if (key === "f" && copy) full();
-      else if ($("test").hidden) return;
-      else if (key === "arrowright") show.setOffset(show.offset + step);
-      else if (key === "arrowleft") show.setOffset(show.offset - step);
-      else if (key === "escape" || key === "enter") closeTest();
+      else if (!test) return;
+      else if (key === "arrowright") setOffset(offset + step);
+      else if (key === "arrowleft") setOffset(offset - step);
+      else if (key === "escape" || key === "enter") toggleTest();
       else return;
       e.preventDefault();
       options();
     });
   }
 
-  return { set, frame, offer, offerCopy, known, copy, get apart() { return !!own && !own.closed; }, get delay() { return show && !show.deciding ? show.delay : 0; }, get show() { return show; } };
+  return { set, frame, offer, offerCopy, known, copy, wants, choose, get behind() { return on && !shown; }, get delay() { return line && !line.leading ? Math.max(0, delay - offset) : 0; },
+           get show() { return show; }, get line() { return line; } };
 })();

@@ -287,7 +287,7 @@ async def test_switch_and_file_over_http(env, tmp_path):
         assert (await client.post("/api/player/visualizer", json={"on": True})).status_code == 200
         await host(client)
         assert (await client.post("/api/host/visualizer", json={"style": "leds"})).status_code == 200
-        assert (await client.get("/api/state")).json()["visualizer"] == {"on": True, "style": "leds"}
+        assert (await client.get("/api/state")).json()["visualizer"] == {"on": True, "copies": False, "style": "leds"}
         for bad in ({"style": "x"}, {"on": "yes"}):
             assert (await client.post("/api/host/visualizer", json=bad)).status_code == 400
         again = Party.restore(party.snapshot(), resolver, party.store)

@@ -150,6 +150,39 @@ def test_only_the_leader_is_followed():
     assert drain(s.join(False, False))[-1] == {"type": "cue", "film": "one"}  # arriving in the middle
 
 
+def test_the_sound_and_the_test_card_are_told_apart_from_the_orders():
+    s = Screens()
+    a, b = s.join(True, True), s.join(False, False)
+    s.cue(a, {"film": "one"})
+    s.cue(a, {"delay": 1.5, "test": True}, "sound")
+    assert drain(s.join(False, False))[1:] == [{"type": "cue", "film": "one"}, {"type": "sound", "delay": 1.5, "test": True}]
+    drain(a), drain(b)
+    s.ask(b, {"test": False})
+    assert drain(a) == [{"type": "ask", "test": False}] and drain(b) == []
+
+
+def test_the_copies_showing_the_visualizer_are_counted():
+    s = Screens()
+    a, b = s.join(True, True), s.join(False, False)
+    drain(a)
+    s.change(b, False, False, showing=True)
+    assert s.watching == 1 and drain(a) == [{"type": "watching", "n": 1}]
+    s.leave(b)
+    assert s.watching == 0 and drain(a) == [{"type": "watching", "n": 0}]
+
+
+def test_clips_wait_for_a_screen_that_shows_them(tmp_path):
+    party = Party(TokenBook(), FairQueue(), Resolver(FakeMopidy([]), None), Store(tmp_path / "s.json"))
+    party.set_visualizer(True, copies=True)
+    assert not party.visualizer_shown
+    party.copies_watching = 1
+    assert party.visualizer_shown
+    party.set_visualizer(True)
+    assert party.public_state()["visualizer"]["copies"] is False
+    party.set_visualizer(False, copies=True)
+    assert not party.visual_copies and not party.visualizer_shown
+
+
 def test_a_slow_screen_keeps_the_latest_orders():
     s = Screens()
     a, b = s.join(True, False), s.join(False, False)

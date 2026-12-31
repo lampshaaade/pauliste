@@ -527,9 +527,15 @@ def create_app(
                 if kind == "ping":  # at once, ahead of the orders: the page sets its clock on it
                     await sock.send_json({"type": "pong", "t": message.get("t"), "server": time.time()})
                 elif kind == "hello":
-                    screens.change(me, lead=message.get("lead") is True, sound=message.get("sound") is True)
+                    screens.change(me, lead=message.get("lead") is True, sound=message.get("sound") is True,
+                                   showing=message.get("showing") is True)
+                    party.copies_watching = screens.watching
                 elif kind == "cue":
                     screens.cue(me, message)
+                elif kind == "sound":  # its delay, and the test card
+                    screens.cue(me, message, "sound")
+                elif kind == "ask":  # the test card, asked from another screen
+                    screens.ask(me, message)
 
         async def until_closed(work: Awaitable[None]) -> None:
             try:
@@ -544,6 +550,7 @@ def create_app(
                 group.start_soon(until_closed, receive())
         finally:
             screens.leave(me)
+            party.copies_watching = screens.watching
 
     @app.get("/api/art")
     async def cover(request: Request, uri: str = "", artist: str = "", title: str = ""):
@@ -860,7 +867,8 @@ def create_app(
 
     def set_visualizer(body: dict) -> Response:
         on, style = body.get("on"), body.get("style")
-        if (on is not None and not isinstance(on, bool)) or not party.set_visualizer(on, None if style is None else str(style)):
+        if (on is not None and not isinstance(on, bool)) or not party.set_visualizer(
+                on, None if style is None else str(style), body.get("copies") is True):
             return JSONResponse({"error": "bad_visualizer"}, status_code=400)
         return JSONResponse({"ok": True})
 

@@ -61,8 +61,9 @@ The app speaks English and French: set `UI_LANG: en` in `compose.yml` (French is
 - A visualizer, one click away (or the `V` key, or `/host`): the track's official clip cut on the beat and turned into
   moving pictures, in three styles (two take turns, the LED wall is picked in `/host`). Without a clip, the cover gets the same treatment.
 - Under "Options", the visualizer opens in a window of its own, for a second screen. On a second computer, `/screen?copie`
-  shows the same pictures at the same time, without the sound (it asks for the PIN). The `S` key shows a test card, to set
-  picture and sound together.
+  shows the same pictures at the same time, without the sound (it asks for the PIN). On each of them, `V` goes from the
+  theme to the visualizer and back, for that screen alone. `S` shows a test card on every screen, with the same timecode,
+  and the beep where the music plays: enough to set picture and sound together.
 - If the laptop drops off, the music pauses and picks up when it comes back.
 - "Listen to the radio" plays the sound on that page too, on as many devices as you like (see [Radio](#radio)).
 

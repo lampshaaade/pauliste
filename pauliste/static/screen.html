@@ -93,6 +93,7 @@
     #visu .artist { font-size: 4.6vh; margin-top: 1.2vh; opacity: .88; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #visu .code { position: absolute; right: 3vw; top: 5vh; display: flex; align-items: center; gap: 1.6vh; font-size: 2vh; text-align: right;
       text-shadow: 0 .1vh 1vh #000; }
+    .copy #visu .code { display: none; } /* the main screen has it */
     #visu .code img { width: 13vh; height: 13vh; border-radius: 1vh; background: #fff; }
     @media (max-aspect-ratio: 1/1) { #visu .code { display: none; } #visu .text { max-width: 92vw; } #visu .title { font-size: 11vw; } #visu .artist { font-size: 6vw; } }
     @media (prefers-reduced-motion: reduce) { #visu .text { transition: none; } }
@@ -121,6 +122,7 @@
     #visu-open.away:not(:focus-visible) { opacity: 0; pointer-events: none; }
     #test { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; background: #000; color: #fff; }
     #test b { font: 400 50vh/1 Limelight, serif; } #test.flash { background: #fff; color: #000; }
+    #test time { position: absolute; top: 9vh; font: 600 9vh/1 ui-monospace, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
     #test i { position: absolute; bottom: 14vh; width: .6vw; height: 9vh; background: #ffb84d; } #test::after { content: ""; position: absolute; bottom: 12vh; left: 50%; width: 2px; height: 13vh; background: currentColor; }
     #visu-go { position: fixed; left: 1.2rem; top: 1.2rem; z-index: 9; padding: .6rem 1rem; border: 0; border-radius: .7rem;
       background: rgba(0, 0, 0, .75); color: #fff; font: 600 1rem/1.2 system-ui, sans-serif; cursor: pointer; transition: opacity .3s; }
@@ -149,7 +151,7 @@
     <button type="button" data-ms="-100">−100</button> <button type="button" data-ms="-10">−10</button>
     <button type="button" data-ms="10">+10</button> <button type="button" data-ms="100">+100</button>
     <button id="offset-test" type="button">Mire (S)</button>
-    <p class="small">Le chiffre doit changer pile sur le bip.</p>
+    <p class="small">Le chiffre doit changer pile sur le bip. La mire s'affiche sur tous les écrans, avec la même heure.</p>
   </div>
   <div id="more-films" hidden>
     <p id="films-text"></p>
@@ -158,7 +160,7 @@
     <p id="films-problem" class="small" role="alert" hidden></p>
   </div>
 </div>
-<div id="test" hidden><b></b><i></i></div>
+<div id="test" hidden><b></b><time></time><i></i></div>
 <div id="sound" hidden>
   <form>
     <p id="sound-text"></p>

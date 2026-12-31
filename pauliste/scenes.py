@@ -55,6 +55,7 @@ class Scenes:
 class Screen:
     def __init__(self, lead: bool, sound: bool):
         self.lead, self.sound = lead, sound  # may lead the others; plays the sound
+        self.showing = False  # a copy with the visualizer on
         self.out: asyncio.Queue[dict] = asyncio.Queue(WAITING)
 
     def send(self, message: dict) -> None:
@@ -69,7 +70,8 @@ class Screens:
     def __init__(self) -> None:
         self._all: list[Screen] = []
         self.leader: Screen | None = None
-        self.last: dict | None = None  # for a screen that arrives in the middle of a shot
+        self.last: dict[str, dict] = {}  # by kind, for a screen that arrives in the middle of a shot
+        self.watching = 0  # the copies showing the visualizer
 
     def join(self, lead: bool, sound: bool) -> Screen:
         screen = Screen(lead, sound)
@@ -77,18 +79,29 @@ class Screens:
         self._choose()
         if screen is not self.leader:
             screen.send({"type": "lead", "you": False})
-            if self.last:
-                screen.send(self.last)
+            for message in self.last.values():
+                screen.send(message)
+        if self.watching:
+            screen.send({"type": "watching", "n": self.watching})
         return screen
 
-    def change(self, screen: Screen, lead: bool, sound: bool) -> None:
-        screen.lead, screen.sound = lead, sound
+    def change(self, screen: Screen, lead: bool, sound: bool, showing: bool = False) -> None:
+        screen.lead, screen.sound, screen.showing = lead, sound, showing
         self._choose()
+        self._count()
 
     def leave(self, screen: Screen) -> None:
         if screen in self._all:
             self._all.remove(screen)
         self._choose()
+        self._count()
+
+    def _count(self) -> None:
+        n = sum(s.showing for s in self._all)
+        if n != self.watching:
+            self.watching = n
+            for s in self._all:
+                s.send({"type": "watching", "n": n})
 
     def _choose(self) -> None:
         able = [s for s in self._all if s.lead]
@@ -99,17 +112,21 @@ class Screens:
         if best is self.leader:
             return
         before, self.leader = self.leader, best
-        self.last = None
+        self.last = {}
         if before in self._all:
             before.send({"type": "lead", "you": False})
         if best:
             best.send({"type": "lead", "you": True})
 
-    def cue(self, screen: Screen, order: dict) -> bool:
+    def ask(self, screen: Screen, message: dict) -> None:
+        if self.leader and self.leader is not screen:
+            self.leader.send({**message, "type": "ask"})
+
+    def cue(self, screen: Screen, order: dict, kind: str = "cue") -> bool:
         if screen is not self.leader:
             return False
-        self.last = {**order, "type": "cue"}
+        self.last[kind] = {**order, "type": kind}
         for other in self._all:
             if other is not screen:
-                other.send(self.last)
+                other.send(self.last[kind])
         return True

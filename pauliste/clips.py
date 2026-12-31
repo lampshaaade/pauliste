@@ -47,7 +47,7 @@ class Clips:
         return [i.track for i in (party.now_playing, following) if i is not None]
 
     async def tick(self) -> None:
-        if not self.party.visualizer or self.party.closed:
+        if not self.party.visualizer_shown or self.party.closed:
             return
         ready = {}
         for track in self._wanted():

@@ -63,8 +63,9 @@ laptop branché à l'ampli joue le tout pendant que la télé affiche ce qui pas
 - Un visualizer à un clic (ou touche `V`, ou depuis `/host`) : le clip officiel du titre, coupé au rythme et transformé, en
   trois styles (deux alternent, le mur de LED se choisit dans `/host`). Sans clip, la pochette passe par les mêmes effets.
 - Dans « Options », le visualizer s'ouvre dans sa propre fenêtre, pour un second écran. Sur un second ordinateur,
-  `/screen?copie` montre les mêmes images au même moment, sans le son (le PIN est demandé). La touche `S` affiche une mire,
-  pour accorder l'image et le son.
+  `/screen?copie` montre les mêmes images au même moment, sans le son (le PIN est demandé). Sur chacun, `V` passe du thème
+  au visualizer et retour, pour cet écran seul. `S` affiche une mire sur tous les écrans, avec le même timecode, et le bip
+  là où la musique joue : de quoi accorder l'image et le son.
 - Si le laptop se déconnecte, la musique se met en pause et reprend à son retour.
 
 ### Sources musicales

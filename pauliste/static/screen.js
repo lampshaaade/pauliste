@@ -86,7 +86,7 @@ function frame(t) {
     document.querySelectorAll('[data-f="progress"]').forEach((el) => { el.style.width = pct; });
   }
   if (SCREENS.frame(viz, t)) { /* the scenes, drawn there */ }
-  else if (VISU.on && !SCREENS.apart) VISU.draw(viz, t);
+  else if (VISU.on && !SCREENS.behind) VISU.draw(viz, t);
   else if (theme && theme.draw) {
     ctx.save();
     theme.draw(ctx, canvas.width, canvas.height, viz, t);
@@ -161,28 +161,32 @@ function startScreen() {
 let visuHere = null; // chosen on this screen alone, when it may not change it for the party
 let visuServer = null;
 function renderVisu(s) {
-  if (s.visualizer.on !== visuServer) { visuServer = s.visualizer.on; visuHere = null; } // the host's page has the last word
-  const on = visuHere ?? s.visualizer.on;
-  SCREENS.set(on, s);
+  const told = s.visualizer.on + " " + s.visualizer.copies;
+  if (told !== visuServer) { visuServer = told; visuHere = null; } // the host's page has the last word
+  const { on, shown } = SCREENS.wants(visuHere ?? s.visualizer);
+  SCREENS.set(on, shown, s);
   VISU.set(on);
-  document.body.classList.toggle("visu", VISU.on && !SCREENS.apart); // a change of theme clears the classes
+  document.body.classList.toggle("visu", VISU.on && shown); // a change of theme clears the classes
   VISU.update(s);
-  if (!SCREENS.copy) $("visu-go").hidden = VISU.broken;
-  if (!SCREENS.copy) $("visu-go").textContent = VISU.on ? tr("Page classique (V)") : tr("Visualizer (V)");
+  $("visu-go").hidden = VISU.broken;
+  $("visu-go").textContent = VISU.on && shown ? tr("Page classique (V)") : tr("Visualizer (V)");
 }
-async function toggleVisu() {
+function toggleVisu() {
   if (!state || VISU.broken) return;
-  const on = !VISU.on, before = visuHere;
+  const choice = SCREENS.choose(!(VISU.on && !SCREENS.behind), state.visualizer);
+  if (choice) setVisu(choice); else renderVisu(state);
+}
+async function setVisu({ on, copies }) { // copies: on the other screens only
+  const before = visuHere;
   renderVisu(state);
-  visuHere = on; // at once, without waiting for the server
+  visuHere = { on, copies }; // at once, without waiting for the server
   renderVisu(state);
-  const r = await fetch("/api/player/visualizer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }) }).catch(() => null);
-  if (r && r.ok) { state.visualizer.on = on; coming.states.forEach((c) => { c.value.visualizer.on = on; }); visuHere = null; }
+  const r = await fetch("/api/player/visualizer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on, copies }) }).catch(() => null);
+  if (r && r.ok) { for (const s of [state, ...coming.states.map((c) => c.value)]) Object.assign(s.visualizer, { on, copies }); visuHere = null; }
   else if (!r) { visuHere = before; renderVisu(state); }
 }
 function offerVisu() {
   SCREENS.offer();
-  if (SCREENS.copy) return; // the page it copies decides
   const button = $("visu-go");
   let t;
   const near = () => { button.classList.remove("away"); clearTimeout(t); t = setTimeout(() => button.classList.add("away"), 3000); };

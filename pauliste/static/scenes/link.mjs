@@ -8,11 +8,12 @@ export function bestOffset(samples) {
 }
 
 export class Link {
-  constructor({ guess, onOrder, onLead, onRefused }) {
+  constructor({ guess, onOrder, onLead, onRefused, onWord }) {
     this.guess = guess; // the clock difference known without the line (s)
-    Object.assign(this, { onOrder, onLead, onRefused });
+    Object.assign(this, { onOrder, onLead, onRefused, onWord });
     this.samples = [];
-    this.role = { lead: false, sound: false };
+    this.role = { lead: false, sound: false, showing: false };
+    this.cue = null; // the last order, for a visualizer turned on later
     this.leading = false;
     this.open = false;
     this.tries = 0;
@@ -26,11 +27,13 @@ export class Link {
   /** The server's clock, in seconds. */
   now() { return this.samples.length ? performance.now() / 1000 + this.offset : Date.now() / 1000 + this.guess(); }
 
-  role_(lead, sound) {
-    if (lead === this.role.lead && sound === this.role.sound) return;
-    this.role = { lead, sound };
+  role_(lead, sound, showing) {
+    if (lead === this.role.lead && sound === this.role.sound && showing === this.role.showing) return;
+    this.role = { lead, sound, showing };
     this._send({ type: "hello", ...this.role });
   }
+  /** To the others ("sound") or to the one leading ("ask"). */
+  say(type, m) { this._send({ type, ...m }); }
   order(o) { if (this.leading) this._send({ type: "cue", ...o }); }
 
   close() {
@@ -49,6 +52,7 @@ export class Link {
       this.open = true;
       this.tries = 0;
       this.heard = performance.now();
+      this.onWord({ type: "watching", n: 0 }); // the server says it again if there are any
       this._send({ type: "hello", ...this.role });
       for (let i = 0; i < 5; i++) setTimeout(() => this._ping(), i * 150);
     };
@@ -59,8 +63,9 @@ export class Link {
         this.samples.push({ trip: here - m.t, offset: m.server - (here + m.t) / 2 });
         if (this.samples.length > PINGS) this.samples.shift();
         this.offset = bestOffset(this.samples);
-      } else if (m.type === "lead") { this.leading = m.you; this.onLead(m.you); }
-      else if (m.type === "cue" && !this.leading) this.onOrder(m);
+      } else if (m.type === "lead") { this.leading = m.you; this.cue = null; this.onLead(m.you); }
+      else if (m.type === "cue") { if (!this.leading) { this.cue = { at: this.heard, order: m }; this.onOrder(m); } }
+      else this.onWord(m);
     };
     ws.onclose = ({ code }) => {
       this.open = false;

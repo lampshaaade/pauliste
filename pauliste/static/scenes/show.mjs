@@ -3,7 +3,6 @@
 
 import { Director, readFilms } from "./director.mjs";
 import { Films } from "./films.mjs";
-import { Link } from "./link.mjs";
 import { Stage, coverColours } from "./stage.mjs";
 
 const ALONE_S = 10;    // without orders for that long, a screen decides for itself
@@ -37,23 +36,17 @@ class Ear {
 }
 
 export class Show {
-  /** copy: this screen never decides. page: {visu, sound(), delay(), guess(), refused(), changed()} */
-  constructor(box, { copy, page }) {
+  /** copy: this screen never decides. page: {visu, sound(), delay(), offset(), changed()} */
+  constructor(box, { copy, page, link }) {
     this.box = box;
     this.copy = copy;
     this.page = page;
-    this.offset = load("visu-offset", 0); // s; the picture earlier (+) or later (-)
     this.mode = "clip"; // what this track shows: "clip" (or its cover), or "scenes"
     this.hidden = false; // the visualizer is in its own window
     this.films = null;
     this.heard = -Infinity; // when the last order came
-    this.delay = 0;       // of the sound of the leading page
-    this.link = new Link({
-      guess: () => page.guess(),
-      onLead: () => this._roles(),
-      onOrder: (o) => this._obey(o),
-      onRefused: () => page.refused(),
-    });
+    this.link = link;
+    if (!link.leading && link.cue && performance.now() - link.cue.at < 15000) this.pending = link.cue.order;
     page.visu.tell = (o) => { if (this.deciding && this.mode === "clip") this._send(o); };
     this.ready = this._films();
     this.started = performance.now() / 1000;
@@ -71,7 +64,7 @@ export class Show {
     }
     this.track = undefined;
     if (this.state) this.update(this.state);
-    if (this.pending) this._obey(this.pending);
+    if (this.pending) this.obey(this.pending);
     this.page.changed();
   }
 
@@ -79,20 +72,20 @@ export class Show {
   get alone() { return !this.link.leading && performance.now() / 1000 - Math.max(this.heard, this.started) > ALONE_S; }
   get deciding() { return this.link.leading || (this.alone && !!this.state); }
   get now() { return this.link.now(); }
-  _send(o) { this.link.order({ ...o, delay: Math.round(this.page.delay() * 1000) / 1000 }); }
-  _roles() {
+  get offset() { return this.page.offset(); } // s; the picture earlier (+) or later (-)
+  _send(o) { this.link.order(o); }
+  roles() {
     const deciding = this.deciding;
     if (deciding === this.was) return;
     this.was = deciding;
     this.page.visu.obey(deciding ? null : this.visuOrder || null);
     if (deciding) { this.track = undefined; if (this.state) this.update(this.state); }
   }
-  _obey(o) {
+  obey(o) {
     this.pending = o;
     if (!this.films && o.mode === "scenes") return; // the list is on its way
     this.heard = performance.now() / 1000;
-    this.delay = o.delay || 0;
-    this._roles();
+    this.roles();
     if (o.mode === "scenes") { this._mode("scenes"); this._apply(o); }
     else { this._mode("clip"); this.visuOrder = o; this.page.visu.obey(o); }
   }
@@ -186,8 +179,7 @@ export class Show {
   frame(bars, ms) {
     const dt = Math.min(.1, (ms - (this.last ?? ms)) / 1000), now = this.now, sound = this.page.sound();
     this.last = ms;
-    this.link.role_(!this.copy, !!sound);
-    this._roles();
+    this.roles();
     if (sound?.ctx && (sound.node || sound.analyser)) { if (this.ear?.sound !== sound || this.ear.ctx !== sound.ctx) { this.ear?.close(); this.ear = new Ear(sound); } }
     else if (this.ear) { this.ear.close(); this.ear = null; }
     if (this.mode !== "scenes") return false;
@@ -204,14 +196,12 @@ export class Show {
     if (on) this._shut();
     else if (this.mode === "scenes" && this.deciding && this.director.track !== null) this._apply(this.director.order);
   }
-  setOffset(s) { this.offset = Math.max(-3, Math.min(3, Math.round(s * 1000) / 1000)); save("visu-offset", this.offset); }
 
   close() {
     this.closed = true;
     this._shut();
     this.ear?.close();
     this.films?.close();
-    this.link.close();
     this.page.visu.tell = () => {};
     this.page.visu.hidden = false;
     this.page.visu.obey(null);
