@@ -237,7 +237,7 @@ def create_app(
     add_limit = RateLimiter(10, 60)
     search_limit = RateLimiter(30, 60)
 
-    health = Health(party.resolver.http, party.resolver.subsonic, settings.status_dir)
+    health = Health(party.resolver.http, party.resolver.subsonic, settings.status_dir, navidrome=party.resolver.navidrome)
 
     clips = Clips(party, party.resolver.http, settings.mopidy_url, Path(settings.status_dir) / "clips")
 
@@ -470,7 +470,7 @@ def create_app(
     async def state():
         return party.public_state()
 
-    art = ArtFinder(party.resolver.http, party.resolver.subsonic)
+    art = ArtFinder(party.resolver.http, party.resolver.subsonic, party.resolver.navidrome)
     art_limit = RateLimiter(240, 60)
 
     @app.get("/api/clip/{video_id}")
@@ -1173,10 +1173,12 @@ def main() -> FastAPI:
     settings = Settings.from_env()
     http = httpx.AsyncClient(headers={"User-Agent": "pauliste-jukebox/0.1"})
     mopidy = MopidyClient(settings.mopidy_url, http)
-    creds = None
+    subsonic = navidrome = None
     if settings.subsonic_url and settings.subsonic_user and settings.subsonic_password:
-        creds = SubsonicCreds(settings.subsonic_url, settings.subsonic_user, settings.subsonic_password)
-    resolver = Resolver(mopidy, http, creds)
+        subsonic = SubsonicCreds(settings.subsonic_url, settings.subsonic_user, settings.subsonic_password)
+    if settings.navidrome_url and settings.navidrome_user and settings.navidrome_password:
+        navidrome = SubsonicCreds(settings.navidrome_url, settings.navidrome_user, settings.navidrome_password)
+    resolver = Resolver(mopidy, http, subsonic, navidrome)
     store = Store(Path(settings.data_dir) / "state.json")
     history = History.open(Path(settings.data_dir) / "history.db")
     saved = store.load()

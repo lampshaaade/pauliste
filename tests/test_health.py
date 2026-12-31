@@ -79,3 +79,17 @@ async def test_spotify_offline_is_reported(http, tmp_path):
     await h.check()
     [w] = h.warnings()
     assert w["id"] == "spotify_offline" and "Spotify" in w["text"]
+
+
+@respx.mock
+async def test_each_library_has_its_own_warning(http, tmp_path):
+    navi = "https://navidrome.example.net"
+    respx.get(f"{SUB}/rest/ping").mock(side_effect=httpx.ConnectError("down"))
+    route = respx.get(f"{navi}/rest/ping").mock(side_effect=httpx.ConnectError("down"))
+    h = Health(http, CREDS, tmp_path, clock=lambda: 1000.0, navidrome=SubsonicCreds(navi, "u", "p"))
+    await h.check()
+    assert {w["id"] for w in h.warnings()} == {"subsonic_down", "navidrome_down"}
+    route.mock(side_effect=None, return_value=ping("failed", error={"code": 40}))
+    await h.check()
+    texts = {w["id"]: w["text"] for w in h.warnings()}
+    assert set(texts) == {"subsonic_down", "navidrome_login"} and "NAVIDROME_USER" in texts["navidrome_login"]

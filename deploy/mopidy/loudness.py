@@ -7,7 +7,7 @@ integrated loudness ignores quiet passages (gating), so a soft intro does not ma
 quiet. The result goes to <results folder>/<video id>.json, {"lufs": -9.1, "peak_db": 0.4, "start": 1.2, "end": 201.5}, which
 Pauliste reads before playing the track. Both decks may measure the same track: same result.
 
-Subsonic (gonic) tracks are streamed, never kept: the ones loaded on this deck, so the next one while
+Subsonic (gonic) and Navidrome tracks are streamed, never kept: the ones loaded on this deck, so the next one while
 the current one plays, are read once by ffmpeg straight from the server. Nothing is written to disk.
 """
 
@@ -32,7 +32,7 @@ LIBRARY_S = 15  # the deck is asked for its Subsonic tracks this often
 LIBRARY_MAX_MS = 20 * 60_000  # longer ones play as they are
 RETRY_S = 600
 MOPIDY = "http://127.0.0.1:6680/mopidy/rpc"
-SONG = "subidy:song:"
+LIBRARIES = {"subidy:song:": "SUBSONIC", "navidrome:song:": "NAVIDROME"}  # track address -> its server's settings
 SETTLE_S = 2  # a file this fresh may still be moving into place
 
 _SUMMARY_I = re.compile(r"Integrated loudness:\s*\n\s*I:\s*(-?[\d.]+|-inf)\s*LUFS")
@@ -132,23 +132,29 @@ def file_key(uri: str) -> str:
     return "sb" + hashlib.sha1(uri.encode()).hexdigest()[:16]
 
 
-def stream_url(uri: str, env=os.environ) -> str:
+def stream_url(uri: str, env=os.environ) -> str | None:
+    """Where the track's sound is, or None when it is not from a library set up here."""
+    prefix = next((p for p in LIBRARIES if uri.startswith(p)), None)
+    if prefix is None or not env.get(LIBRARIES[prefix] + "_URL"):
+        return None
+    name = LIBRARIES[prefix]
     salt = secrets.token_hex(6)
-    token = hashlib.md5((env.get("SUBSONIC_PASSWORD", "") + salt).encode()).hexdigest()
-    query = {"u": env.get("SUBSONIC_USER", ""), "t": token, "s": salt, "v": "1.15.0", "c": "pauliste", "id": uri.removeprefix(SONG)}
-    return env["SUBSONIC_URL"].rstrip("/") + "/rest/stream?" + urlencode(query)
+    token = hashlib.md5((env.get(name + "_PASSWORD", "") + salt).encode()).hexdigest()
+    query = {"u": env.get(name + "_USER", ""), "t": token, "s": salt, "v": "1.15.0", "c": "pauliste", "id": uri.removeprefix(prefix)}
+    return env[name + "_URL"].rstrip("/") + "/rest/stream?" + urlencode(query)
 
 
 def scan_library(results: Path, tracks, failed: dict[str, float], measure=measure, now: float | None = None) -> int:
     """Measure the Subsonic tracks not measured yet. A failure (server away) is tried again later."""
     now, n = time.time() if now is None else now, 0
     for uri, length in tracks:
-        if not uri.startswith(SONG) or (length or 0) > LIBRARY_MAX_MS or now - failed.get(uri, float("-inf")) < RETRY_S:
+        url = stream_url(uri)
+        if url is None or (length or 0) > LIBRARY_MAX_MS or now - failed.get(uri, float("-inf")) < RETRY_S:
             continue
         key = file_key(uri)
         if known(results / f"{key}.json"):
             continue
-        data = measure(stream_url(uri))
+        data = measure(url)
         if data is None:
             failed[uri] = now
             continue
@@ -164,7 +170,7 @@ if __name__ == "__main__":
     while True:
         try:
             scan(cache_dir, results_dir)
-            if os.environ.get("SUBSONIC_URL") and time.monotonic() >= library_at:
+            if any(os.environ.get(n + "_URL") for n in LIBRARIES.values()) and time.monotonic() >= library_at:
                 library_at = time.monotonic() + LIBRARY_S
                 try:
                     scan_library(results_dir, loaded(), library_failed)

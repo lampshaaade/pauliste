@@ -15,12 +15,13 @@ from pauliste.resolve import ResolveError, Resolver, SubsonicCreds
 
 
 async def main(urls: list[str]) -> None:
-    sub_url = os.environ.get("SUBSONIC_URL")
-    creds = SubsonicCreds(sub_url, os.environ["SUBSONIC_USER"], os.environ["SUBSONIC_PASSWORD"]) if sub_url else None
+    subsonic, navidrome = (
+        SubsonicCreds(os.environ[f"{n}_URL"], os.environ[f"{n}_USER"], os.environ[f"{n}_PASSWORD"]) if os.environ.get(f"{n}_URL") else None
+        for n in ("SUBSONIC", "NAVIDROME"))
     async with httpx.AsyncClient() as http:
-        r = Resolver(MopidyClient(os.environ.get("MOPIDY_URL", "http://localhost:6680"), http), http, creds)
+        r = Resolver(MopidyClient(os.environ.get("MOPIDY_URL", "http://localhost:6680"), http), http, subsonic, navidrome)
         for url in urls:
-            ref = parse_link(url, subsonic_url=sub_url)
+            ref = parse_link(url, subsonic_url=subsonic and subsonic.url, navidrome_url=navidrome and navidrome.url)
             try:
                 print(url, "->", await r.resolve(ref) if ref else "pas de lien")
             except ResolveError as e:

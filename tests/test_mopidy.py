@@ -64,6 +64,7 @@ def test_track_from_mopidy_spotify():
 def test_track_from_mopidy_sources():
     assert track_from_mopidy({"uri": "youtube:video:x", "name": "a"}).source == "youtube"
     assert track_from_mopidy({"uri": "subidy:song:1", "name": "a"}).source == "subsonic"
+    assert track_from_mopidy({"uri": "navidrome:song:1", "name": "a"}).source == "subsonic"
     t = track_from_mopidy({"uri": "youtube:video:x", "name": "a"})
     assert t.artist == "" and t.duration_ms is None
 

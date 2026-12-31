@@ -74,6 +74,13 @@ SUBIDY_LINE = '''def raw_song_to_track(song):
         name=song.get("title"),
         date=str(song.get("year")) or "none",
     )
+
+
+def connect(ping):
+    try:
+        ping()
+    except Exception:
+            exit()
 '''
 
 
@@ -89,12 +96,76 @@ def test_subidy_patch_keeps_only_real_years(year, date):
 def test_subidy_patch_refuses_a_changed_subidy():
     with pytest.raises(SystemExit):
         _patch_subidy()("date=song.get('year'),\n")
+    with pytest.raises(SystemExit):
+        _patch_subidy()(SUBIDY_LINE.replace("exit()", "sys.exit()"))
+
+
+def test_a_subsonic_server_away_at_startup_does_not_stop_mopidy():
+    ns = {}
+    exec(_patch_subidy()(SUBIDY_LINE), ns)
+
+    def ping():
+        raise OSError("down")
+
+    ns["connect"](ping)
+
+
+SUBIDY_FILES = {
+    "__init__.py": '__version__ = get_distribution("Mopidy-Subidy").version\n\n\nclass SubidyExtension:\n'
+                   '    dist_name = "Mopidy-Subidy"\n    ext_name = "subidy"\n',
+    "backend.py": 'import mopidy_subidy\nsubidy_config = config["subidy"]\nself.uri_schemes = ["subidy"]\n',
+    "uri.py": 'PREFIX = "subidy"\n',
+    "library.py": 'from mopidy_subidy import uri\nroot = dict(id="root", name="Subsonic")\n',
+    "ext.conf": "[subidy]\nenabled = true\n",
+}
+
+
+def _fork():
+    spec = importlib.util.spec_from_file_location("fork_subidy", MOPIDY / "navidrome" / "fork_subidy.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.fork
+
+
+def _subidy(folder, **changed):
+    folder.mkdir()
+    for name, text in {**SUBIDY_FILES, **changed}.items():
+        (folder / name).write_text(text, encoding="utf-8")
+    return folder
+
+
+def test_navidrome_is_a_renamed_copy_of_subidy(tmp_path):
+    _fork()(_subidy(tmp_path / "in"), tmp_path / "out")
+    text = {n: (tmp_path / "out" / n).read_text(encoding="utf-8") for n in SUBIDY_FILES}
+    assert 'ext_name = "navidrome"' in text["__init__.py"] and 'get_distribution("Mopidy-Subidy")' in text["__init__.py"]
+    assert 'config["navidrome"]' in text["backend.py"] and 'uri_schemes = ["navidrome"]' in text["backend.py"]
+    assert text["uri.py"] == 'PREFIX = "navidrome"\n' and text["ext.conf"].startswith("[navidrome]")
+    assert "from mopidy_navidrome import uri" in text["library.py"]
+    assert not any("mopidy_subidy" in t or '"subidy"' in t for t in text.values())
+
+
+@pytest.mark.parametrize("name", ["__init__.py", "backend.py", "uri.py", "ext.conf"])
+def test_navidrome_copy_refuses_a_changed_subidy(tmp_path, name):
+    with pytest.raises(SystemExit):
+        _fork()(_subidy(tmp_path / "in", **{name: "changed\n"}), tmp_path / "out")
+
+
+@pytest.mark.parametrize("name", ["subidy", "navidrome"])
+def test_each_library_is_on_only_when_configured(tmp_path, name):
+    env = {"subidy": "SUBSONIC", "navidrome": "NAVIDROME"}
+    r, text, _ = run(tmp_path, **{f"{env[name]}_{k}": v for k, v in {"URL": "https://m.example", "USER": "me", "PASSWORD": "hush"}.items()})
+    assert r.returncode == 0, r.stderr
+    for section in env:
+        block = text.split(f"[{section}]")[1].split("\n\n")[0]
+        assert ("enabled = true" in block) == (section == name)
+        assert ("url = https://m.example" in block) == (section == name)
 
 
 def test_mopidy_image_applies_and_checks_the_subidy_patch():
     dockerfile = (MOPIDY / "Dockerfile").read_text(encoding="utf-8")
     assert "patch_subidy.py" in dockerfile
     assert "raw_song_to_track(None, {" in dockerfile  # the build fails if the patched code breaks
+    assert dockerfile.index("patch_subidy.py") < dockerfile.index("fork_subidy.py")  # the copy has the fixes too
 
 
 def _cookie_line(text):

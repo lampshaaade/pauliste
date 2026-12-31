@@ -143,6 +143,7 @@ To try it on one machine without HTTPS, set `PUBLIC_URL=http://localhost:8000` a
 | `GERBEUR_URL` | `pauliste.env` | empty | Address of a Gerbeur site, where people share links to music: its public playlists can be backup playlists. YouTube and Bandcamp tracks play directly, others are looked up on YouTube. |
 | `GERBEUR_MCP_URL` | `pauliste.env` | empty | Your account's MCP address on a Gerbeur site, with write access. Once the party is closed, `/host` can publish it there as a public playlist: guests' tracks, the whole party or liked tracks. Keep it secret, it opens your account. |
 | `SUBSONIC_URL`, `SUBSONIC_USER`, `SUBSONIC_PASSWORD` | **both** | empty | Subsonic, Navidrome or gonic server. `mopidy.env` for the music, `pauliste.env` for covers, share links and warnings. |
+| `NAVIDROME_URL`, `NAVIDROME_USER`, `NAVIDROME_PASSWORD` | **both** | empty | A Navidrome server used together with the one above. Guests search both as one library; a track on both plays from Navidrome. Only the playlists this account can see are offered as backup. |
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | `mopidy.env` | empty | Mopidy-Spotify credentials ([get them here](https://mopidy.com/ext/spotify/#authentication)). |
 | `YOUTUBE_CACHE_MB` | `mopidy.env` | 250 | YouTube cache per player, in MB (0 = no limit). The oldest downloads go first; the last 7 hours are always kept. |
 | `CLIPS_MB` | `mopidy.env` | 300 | Clips kept for the visualizer, in MB (0 = covers only). Downloaded only while it is on. |

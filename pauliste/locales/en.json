@@ -131,6 +131,8 @@
   "L'hôte a désactivé tes ajouts.": "The host has blocked you from adding tracks.",
   "La bibliothèque (gonic) ne répond pas : recherches et playlists de secours gonic indisponibles": "The library (gonic) isn't responding: its searches and backup playlists are unavailable",
   "La bibliothèque (gonic) refuse l'identifiant : vérifie SUBSONIC_USER et SUBSONIC_PASSWORD": "The library (gonic) refuses the login: check SUBSONIC_USER and SUBSONIC_PASSWORD",
+  "Navidrome ne répond pas : ses recherches et ses playlists de secours sont indisponibles": "Navidrome isn't responding: its searches and backup playlists are unavailable",
+  "Navidrome refuse l'identifiant : vérifie NAVIDROME_USER et NAVIDROME_PASSWORD": "Navidrome refuses the login: check NAVIDROME_USER and NAVIDROME_PASSWORD",
   "La file est vide : scanne le code pour ajouter un titre": "The queue is empty: scan the code to add a track",
   "La file est vide : ton titre passera juste après celui-ci": "The queue is empty: your track will play right after this one",
   "La file est vide — ajoute un titre !": "The queue is empty, add a track!",

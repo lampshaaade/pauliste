@@ -32,6 +32,9 @@ class Settings:
     subsonic_url: str | None = None
     subsonic_user: str | None = None
     subsonic_password: str | None = None
+    navidrome_url: str | None = None  # a second library, beside the Subsonic one
+    navidrome_user: str | None = None
+    navidrome_password: str | None = field(default=None, repr=False)
     ios_shortcut_url: str | None = None
     status_dir: str = "/var/lib/pauliste-status"  # written by the Mopidy log watch (expired YouTube cookies)
     youtube_cookies: str = "/etc/pauliste/youtube/cookies.txt"  # given to the app only to save playlists
@@ -73,6 +76,9 @@ class Settings:
             subsonic_url=(e.get("SUBSONIC_URL") or None),
             subsonic_user=(e.get("SUBSONIC_USER") or None),
             subsonic_password=(e.get("SUBSONIC_PASSWORD") or None),
+            navidrome_url=(e.get("NAVIDROME_URL") or None),
+            navidrome_user=(e.get("NAVIDROME_USER") or None),
+            navidrome_password=(e.get("NAVIDROME_PASSWORD") or None),
             ios_shortcut_url=(e.get("IOS_SHORTCUT_URL") or None),
             secure_cookies=e.get("SECURE_COOKIES", "1") != "0",
             spectrum_source=_host_port(e.get("SPECTRUM_SOURCE")),

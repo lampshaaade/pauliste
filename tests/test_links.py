@@ -42,6 +42,14 @@ def test_subsonic_share():
     assert (ref.kind, ref.id) == ("subsonic_share", "AbC123")
 
 
+def test_navidrome_share():
+    navi = "https://navidrome.example.net/music"
+    for sub in (SUB, None):
+        ref = parse_link(f"{navi}/share/AbC123", subsonic_url=sub, navidrome_url=navi)
+        assert (ref.kind, ref.id) == ("navidrome_share", "AbC123")
+    assert parse_link(f"{SUB}/share/AbC123", subsonic_url=SUB, navidrome_url=navi).kind == "subsonic_share"
+
+
 def test_subsonic_without_config_is_unknown():
     assert parse_link(f"{SUB}/share/AbC123").kind == "unknown"
 
@@ -65,6 +73,7 @@ def test_url_keeps_original():
         ("https://music.youtube.com/playlist?list=PL123&si=z", "youtube:playlist:PL123"),
         ("https://www.youtube.com/watch?v=abc&list=PL999", "youtube:playlist:PL999"),
         ("subidy:playlist:42", "subidy:playlist:42"),
+        ("navidrome:playlist:42", "navidrome:playlist:42"),
         ("spotify:playlist:abc", "spotify:playlist:abc"),
         ("https://open.spotify.com/track/abc", None),
         ("https://youtu.be/abc", None),

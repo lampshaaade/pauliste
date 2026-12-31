@@ -153,7 +153,8 @@ class Party:
         if isinstance(gid, AddResult):
             return gid
         sub = self.resolver.subsonic.url if self.resolver.subsonic else None
-        ref = parse_link(text, subsonic_url=sub)
+        navi = self.resolver.navidrome.url if self.resolver.navidrome else None
+        ref = parse_link(text, subsonic_url=sub, navidrome_url=navi)
         if ref is None:
             return self._result(gid, False, None, "no_link")
         if ref.kind == "unknown":

@@ -169,7 +169,7 @@ async def test_to_youtube_not_found(env):
 
 # ---- search -------------------------------------------------------------
 def t(uri, title, artist="Daft Punk"):
-    source = {"spotify": "spotify", "subidy": "subsonic", "youtube": "youtube"}[uri.split(":")[0]]
+    source = {"spotify": "spotify", "subidy": "subsonic", "navidrome": "subsonic", "youtube": "youtube"}[uri.split(":")[0]]
     return Track(uri, title, artist, source, 200000)
 
 
@@ -205,7 +205,7 @@ async def test_search_source_error_is_skipped(env):
     orig = fake.search
 
     async def flaky(query, uris):
-        if uris == ["subidy:"]:
+        if "subidy:" in uris:
             from pauliste.mopidy import MopidyError
             raise MopidyError("subidy backend error")
         return await orig(query, uris)
@@ -218,6 +218,8 @@ async def test_search_source_error_is_skipped(env):
     ("spotify:track:0GjEhVFGZW8afUYGChu3Rr", True),
     ("youtube:video:dQw4w9WgXcQ", True),
     ("subidy:song:42", True),
+    ("navidrome:song:4uLU6hMCjMI75M1A2tKUQC", True),
+    ("navidrome:playlist:x", False),
     ("spotify:playlist:x", False),
     ("file:///etc/passwd", False),
     ("local:track:x", False),
@@ -235,7 +237,7 @@ async def test_resolve_uri_only_accepts_track_uris(env, uri, ok):
         assert e.value.code == "unsupported"
 
 
-@pytest.mark.parametrize(("source", "uri"), [("spotify", "spotify:"), ("subsonic", "subidy:"), ("youtube", "youtube:")])
+@pytest.mark.parametrize(("source", "uri"), [("spotify", "spotify:"), ("youtube", "youtube:")])
 async def test_search_one_source_only(env, source, uri):
     fake, r = env
     asked = []
@@ -268,3 +270,45 @@ async def test_deezer_track_with_several_artists(env):
     fake.search_results["youtube:|any=K/DA FIRESTARTER"] = [found]
     track = await r.resolve(ref("https://www.deezer.com/track/7"))
     assert (track.uri, track.artist) == (found.uri, "K/DA")
+
+
+# ---- Navidrome, beside the Subsonic server --------------------------------
+NAVI = "https://navidrome.example.net"
+NAVI_SONG = Track("navidrome:song:42", "Other Song", "You", "subsonic", 100000)
+
+
+async def test_library_search_asks_both_servers_at_once_and_alternates(env):
+    fake, r = env
+    asked = []
+    orig = fake.search
+
+    async def spy(query, uris):
+        asked.append(uris)
+        return await orig(query, uris)
+
+    fake.search = spy
+    for scheme in ("subidy", "navidrome"):
+        fake.search_results[f"{scheme}:|any=x"] = [t(f"{scheme}:song:{i}", f"{scheme} {i}") for i in range(12)]
+    res = await r.search("x", "subsonic")
+    assert len(asked) == 1 and sorted(asked[0]) == ["navidrome:", "subidy:"]
+    assert [x.uri for x in res[:4]] == ["navidrome:song:0", "subidy:song:0", "navidrome:song:1", "subidy:song:1"]
+    assert len(res) == 10 and sum(x.uri.startswith("subidy:") for x in res) == 5
+
+
+async def test_song_on_both_servers_shows_once_from_navidrome(env):
+    fake, r = env
+    fake.search_results["subidy:|any=x"] = [t("subidy:song:1", "Same"), t("subidy:song:2", "Only here")]
+    fake.search_results["navidrome:|any=x"] = [t("navidrome:song:8", "First"), t("navidrome:song:9", "same")]
+    res = await r.search("x", "subsonic")
+    assert [x.uri for x in res] == ["navidrome:song:8", "subidy:song:2", "navidrome:song:9"]
+
+
+@respx.mock
+@pytest.mark.parametrize("subsonic", [SubsonicCreds(SUB, "host", "pw"), None])
+async def test_navidrome_share_is_asked_to_navidrome(subsonic):
+    respx.get(f"{NAVI}/rest/getShares").mock(return_value=httpx.Response(200, json={"subsonic-response": {
+        "status": "ok", "shares": {"share": [{"id": "Zz9", "entry": [{"id": "42"}]}]}}}))
+    async with httpx.AsyncClient() as http:
+        r = Resolver(FakeMopidy([SONG, NAVI_SONG]), http, subsonic, SubsonicCreds(NAVI, "host", "pw"))
+        link = parse_link(f"{NAVI}/share/Zz9", subsonic_url=subsonic and SUB, navidrome_url=NAVI)
+        assert await r.resolve(link) == NAVI_SONG

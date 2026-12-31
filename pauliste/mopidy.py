@@ -17,6 +17,7 @@ _SOURCES: dict[str, Source] = {
     "yt": "youtube",
     "ytmusic": "youtube",
     "subidy": "subsonic",
+    "navidrome": "subsonic",  # the second library
     "subsonic": "subsonic",
     "bandcamp": "bandcamp",
 }

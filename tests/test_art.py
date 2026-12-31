@@ -74,3 +74,13 @@ async def test_a_source_that_was_down_is_asked_again(http):
     respx.get(f"{SUB}/rest/getCoverArt").mock(return_value=httpx.Response(200, content=b"JPG", headers={"content-type": "image/jpeg"}))
     art = await finder.find("subidy:song:42", "X", "Y")
     assert art is not None and art.data == b"JPG"
+
+
+@respx.mock
+@pytest.mark.parametrize("subsonic", [CREDS, None])
+async def test_navidrome_cover_comes_from_navidrome(http, subsonic):
+    navi = "https://navidrome.example.net"
+    respx.get(f"{navi}/rest/getSong").mock(return_value=ok({"song": {"id": "42", "coverArt": "mf-42"}}))
+    respx.get(f"{navi}/rest/getCoverArt").mock(return_value=httpx.Response(200, content=b"NAVI", headers={"content-type": "image/webp"}))
+    art = await ArtFinder(http, subsonic, SubsonicCreds(navi, "u", "p")).find("navidrome:song:42", "X", "Y")
+    assert art.data == b"NAVI"

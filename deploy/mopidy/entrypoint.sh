@@ -8,9 +8,10 @@ if [ -f "$MOPIDY_DIR/asleep" ]; then
   exec python3 "${ASLEEP:-/usr/local/bin/asleep.py}" "$MOPIDY_DIR/asleep" "$0" "$@"
 fi
 : "${AUDIO_OUTPUT:=browser}" "${ALSA_DEVICE:=default}"
-# Each source is on only when it is configured: an empty Spotify or Subsonic section would stop Mopidy.
+# Each source is on only when it is configured: an empty Spotify, Subsonic or Navidrome section would stop Mopidy.
 [ -n "${SPOTIFY_CLIENT_ID:-}" ] && : "${SPOTIFY_ENABLED:=true}" || : "${SPOTIFY_ENABLED:=false}"
 [ -n "${SUBSONIC_URL:-}" ] && : "${SUBSONIC_ENABLED:=true}" || : "${SUBSONIC_ENABLED:=false}"
+[ -n "${NAVIDROME_URL:-}" ] && : "${NAVIDROME_ENABLED:=true}" || : "${NAVIDROME_ENABLED:=false}"
 
 # Second output: mono copy for the TV spectrum. It is leaky, so it can never slow down the music.
 # async=false: without it, resuming after a pause never restarts the sound.
@@ -33,7 +34,7 @@ if [ -f "$YOUTUBE_COOKIES" ]; then
     echo "YouTube : $YOUTUBE_COOKIES illisible (droits du fichier ?), lecture sans compte" >&2
   fi
 fi
-export MOPIDY_DIR AUDIO_PIPELINE SPOTIFY_ENABLED SUBSONIC_ENABLED YOUTUBE_COOKIEFILE
+export MOPIDY_DIR AUDIO_PIPELINE SPOTIFY_ENABLED SUBSONIC_ENABLED NAVIDROME_ENABLED YOUTUBE_COOKIEFILE
 
 envsubst < "$MOPIDY_TEMPLATE" > "$MOPIDY_DIR/mopidy.conf"
 

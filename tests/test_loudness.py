@@ -201,3 +201,25 @@ def test_app_reads_the_ends(tmp_path):
     assert ends(start=2.5, end=180.0) == (2.5, 180.0)
     assert ends(start=99, end=180.0) == (10.0, 180.0)
     assert ends() == (0.0, None) == ends(start=1, end=12.0) == ends(start=None, end=None)
+
+
+def test_each_library_is_measured_on_its_own_server(tmp_path, monkeypatch):
+    for k in ("SUBSONIC_URL", "SUBSONIC_USER", "SUBSONIC_PASSWORD"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in {"NAVIDROME_URL": "https://navi.example", "NAVIDROME_USER": "me", "NAVIDROME_PASSWORD": "hush"}.items():
+        monkeypatch.setenv(k, v)
+    navi = "navidrome:song:tr-12"
+    asked = []
+
+    def measure(url):
+        asked.append(url)
+        return {"lufs": -20.0, "peak_db": -8.0, "end": 9.0}
+
+    # no Subsonic server here: its track is left alone, the other one is measured
+    assert scan_mod.scan_library(tmp_path, [(SONG, 1000), (navi, 1000)], {}, measure) == 1
+    assert len(asked) == 1 and asked[0].startswith("https://navi.example/rest/stream?") and "id=tr-12" in asked[0]
+    assert Loudness(tmp_path).gain(Track(navi, "T", "A", "subsonic")) == pytest.approx(10 ** (6 / 20))
+    assert Loudness(tmp_path).gain(Track(SONG, "T", "A", "subsonic")) == 1.0  # same id, another server
+    monkeypatch.setenv("SUBSONIC_URL", "https://music.example")
+    assert scan_mod.scan_library(tmp_path, [(SONG, 1000), (navi, 1000)], {}, measure) == 1
+    assert asked[1].startswith("https://music.example/")

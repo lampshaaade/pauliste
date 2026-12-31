@@ -2,7 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 let state = null;
-const SRC = { spotify: "Spotify", youtube: "YouTube", subidy: "Subsonic", subsonic: "Subsonic", bandcamp: "Bandcamp", gerbeur: "Gerbeur", m3u: "M3U" };
+const SRC = { spotify: "Spotify", youtube: "YouTube", subidy: "Subsonic", navidrome: "Navidrome", subsonic: "Subsonic", bandcamp: "Bandcamp", gerbeur: "Gerbeur", m3u: "M3U" };
 const sourceOf = (uri) => SRC[uri.split(":")[0]] || uri.split(":")[0];
 let volumeTimer = null;
 let fadeTimer = null;

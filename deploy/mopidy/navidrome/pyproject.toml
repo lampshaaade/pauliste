@@ -1,0 +1,19 @@
+[project]
+name = "Pauliste-Navidrome"
+version = "1.0.0"
+description = "Mopidy-Subidy under a second name, for a Navidrome server beside the Subsonic one"
+requires-python = ">=3.12"
+dependencies = []  # Mopidy-Subidy, copied by fork_subidy.py, is already in the image
+
+[project.entry-points."mopidy.ext"]
+navidrome = "mopidy_navidrome:SubidyExtension"
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["mopidy_navidrome"]
+
+[tool.setuptools.package-data]
+mopidy_navidrome = ["ext.conf"]

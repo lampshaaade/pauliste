@@ -27,12 +27,17 @@ RUN pip3 install --no-cache-dir --break-system-packages --no-deps --no-build-iso
 COPY patch_subidy.py /tmp/patch_subidy.py
 RUN python3 /tmp/patch_subidy.py "$(python3 -c 'import mopidy_subidy.subsonic_api as m; print(m.__file__)')" \
     && rm /tmp/patch_subidy.py
+# A second library beside Subsonic: the patched Subidy again, under the name "navidrome"
+COPY navidrome /tmp/navidrome
+RUN python3 /tmp/navidrome/fork_subidy.py "$(python3 -c 'import mopidy_subidy as m; print(m.__path__[0])')" /tmp/navidrome/mopidy_navidrome \
+    && pip3 install --no-cache-dir --break-system-packages --no-deps --no-build-isolation /tmp/navidrome && rm -r /tmp/navidrome
 COPY patch_spotify.py /tmp/patch_spotify.py
 RUN python3 /tmp/patch_spotify.py "$(python3 -c 'import mopidy_spotify.web as m; print(m.__file__)')" \
     && rm /tmp/patch_spotify.py
-RUN python3 -c "import mopidy_spotify.backend, mopidy_youtube.backend, mopidy_youtube.apis.youtube_music, mopidy_subidy.backend, pauliste_bandcamp.backend" \
-    && python3 -c "from importlib.metadata import entry_points as e; assert 'bandcamp' in e(group='mopidy.ext').names" \
+RUN python3 -c "import mopidy_spotify.backend, mopidy_youtube.backend, mopidy_youtube.apis.youtube_music, mopidy_subidy.backend, mopidy_navidrome.backend, pauliste_bandcamp.backend" \
+    && python3 -c "from importlib.metadata import entry_points as e; assert {'bandcamp', 'navidrome'} <= e(group='mopidy.ext').names" \
     && python3 -c "from mopidy_subidy.subsonic_api import SubsonicApi as S; S.raw_song_to_track(None, {'id': '1', 'title': 't'})" \
+    && python3 -c "from mopidy_navidrome import SubidyExtension as E, uri; assert E().get_default_config().startswith('[navidrome]') and uri.get_song_uri(1) == 'navidrome:song:1'" \
     && gst-inspect-1.0 spotifyaudiosrc > /dev/null && gst-inspect-1.0 tcpserversink > /dev/null
 COPY mopidy.conf.template /etc/mopidy/mopidy.conf.template
 COPY entrypoint.sh /entrypoint.sh

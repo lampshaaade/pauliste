@@ -1,6 +1,6 @@
 """Covers for tracks that come without one (Subidy gives none for Subsonic songs).
 
-First the Subsonic server's own cover, fetched here so its password never reaches a page; then
+First the own cover of the server it is on (Subsonic or Navidrome), fetched here so its password never reaches a page; then
 Deezer's public search by artist and title. Results, misses included, are kept in memory,
 unless a source could not be reached: it is then asked again next time.
 """
@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 ART_PATH = "/api/art"
 DEEZER_SEARCH = "https://api.deezer.com/search"
 CACHE_SIZE = 500
-_SONG = re.compile(r"^subidy:song:([A-Za-z0-9_-]+)$")
+_SONG = re.compile(r"^(subidy|navidrome):song:([A-Za-z0-9_-]+)$")
 
 
 @dataclass(frozen=True)
@@ -43,9 +43,10 @@ def art_url(track: Track) -> str | None:
 
 
 class ArtFinder:
-    def __init__(self, http: httpx.AsyncClient, subsonic: SubsonicCreds | None = None):
+    def __init__(self, http: httpx.AsyncClient, subsonic: SubsonicCreds | None = None,
+                 navidrome: SubsonicCreds | None = None):
         self.http = http
-        self.subsonic = subsonic
+        self.servers = {"subidy": subsonic, "navidrome": navidrome}
         self._cache: OrderedDict[str, Art | None] = OrderedDict()
 
     async def find(self, uri: str, artist: str, title: str) -> Art | None:
@@ -55,11 +56,12 @@ class ArtFinder:
             return self._cache[key]
         art, sure = None, True
         m = _SONG.match(uri)
-        if m and self.subsonic:
+        server = self.servers[m.group(1)] if m else None
+        if m and server:
             try:
-                art = await self._subsonic(m.group(1))
+                art = await self._subsonic(server, m.group(2))
             except SourceDown as e:
-                log.warning("subsonic cover for %s: %s", uri, e)
+                log.warning("library cover for %s: %s", uri, e)
                 sure = False
         if art is None and artist and title:
             try:
@@ -74,18 +76,14 @@ class ArtFinder:
             self._cache.popitem(last=False)
         return art
 
-    def _auth(self) -> dict:
-        assert self.subsonic is not None
-        return subsonic_params(self.subsonic)
-
-    async def _subsonic(self, song_id: str) -> Art | None:
-        base = self.subsonic.url.rstrip("/") + "/rest/"
+    async def _subsonic(self, server: SubsonicCreds, song_id: str) -> Art | None:
+        base = server.url.rstrip("/") + "/rest/"
         try:
-            r = await self.http.get(base + "getSong", params={**self._auth(), "id": song_id}, timeout=10)
+            r = await self.http.get(base + "getSong", params={**subsonic_params(server), "id": song_id}, timeout=10)
             cover_id = r.json()["subsonic-response"]["song"].get("coverArt")
             if not cover_id:
                 return None
-            r = await self.http.get(base + "getCoverArt", params={**self._auth(), "id": cover_id, "size": 600}, timeout=15)
+            r = await self.http.get(base + "getCoverArt", params={**subsonic_params(server), "id": cover_id, "size": 600}, timeout=15)
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
             raise SourceDown(type(e).__name__) from e  # not its text: the address carries the login
         if r.status_code >= 500:

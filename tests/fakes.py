@@ -49,7 +49,7 @@ class FakeMopidy:
     async def search(self, query: dict[str, list[str]], uris: list[str]) -> list[Track]:
         self._check()
         field, values = next(iter(query.items()))
-        return list(self.search_results.get(f"{uris[0]}|{field}={values[0]}", []))
+        return [t for uri in uris for t in self.search_results.get(f"{uri}|{field}={values[0]}", [])]
 
     async def load_and_play(self, uri: str) -> int:
         self._check()

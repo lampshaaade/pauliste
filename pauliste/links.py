@@ -15,6 +15,7 @@ Kind = Literal[
     "deezer_short",
     "youtube",
     "subsonic_share",
+    "navidrome_share",
     "unknown",
 ]
 
@@ -33,7 +34,7 @@ def _segments(path: str) -> list[str]:
     return [s for s in path.split("/") if s]
 
 
-def parse_link(text: str, subsonic_url: str | None = None) -> LinkRef | None:
+def parse_link(text: str, subsonic_url: str | None = None, navidrome_url: str | None = None) -> LinkRef | None:
     m = _URL.search(text or "")
     if not m:
         return None
@@ -42,13 +43,16 @@ def parse_link(text: str, subsonic_url: str | None = None) -> LinkRef | None:
     host = (u.hostname or "").lower()
     segs = _segments(u.path)
 
-    if subsonic_url:
-        base = urlparse(subsonic_url)
+    servers: list[tuple[Kind, str | None]] = [("navidrome_share", navidrome_url), ("subsonic_share", subsonic_url)]
+    for share, server in servers:
+        if not server:
+            continue
+        base = urlparse(server)
         base_segs = _segments(base.path)
         if host == (base.hostname or "").lower() and segs[: len(base_segs)] == base_segs:
             rest = segs[len(base_segs):]
             if len(rest) >= 2 and rest[0] == "share":
-                return LinkRef("subsonic_share", rest[1], url)
+                return LinkRef(share, rest[1], url)
 
     if host == "open.spotify.com":
         segs = [s for s in segs if not s.startswith("intl-")]
@@ -80,7 +84,7 @@ def parse_link(text: str, subsonic_url: str | None = None) -> LinkRef | None:
     return LinkRef("unknown", "", url)
 
 
-_MOPIDY_PLAYLIST = re.compile(r"^(spotify|youtube|yt|subidy|subsonic|m3u|gerbeur):(playlist|album):\S+$")
+_MOPIDY_PLAYLIST = re.compile(r"^(spotify|youtube|yt|subidy|navidrome|subsonic|m3u|gerbeur):(playlist|album):\S+$")
 
 
 def parse_playlist(text: str) -> str | None:

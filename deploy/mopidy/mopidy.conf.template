@@ -37,3 +37,12 @@ username = ${SUBSONIC_USER}
 password = ${SUBSONIC_PASSWORD}
 legacy_auth = false
 api_version = 1.15.0
+
+# A second server, beside the Subsonic one (mopidy_navidrome, a copy of Subidy)
+[navidrome]
+enabled = ${NAVIDROME_ENABLED}
+url = ${NAVIDROME_URL}
+username = ${NAVIDROME_USER}
+password = ${NAVIDROME_PASSWORD}
+legacy_auth = false
+api_version = 1.15.0

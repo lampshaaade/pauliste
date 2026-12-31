@@ -32,7 +32,7 @@ def file_key(uri: str) -> str | None:
     """Name of the track's file in Mopidy's cache (for Bandcamp: file_key in deploy/mopidy/bandcamp)."""
     if uri.startswith("bandcamp:track:"):
         return "bc" + hashlib.sha1(uri.encode()).hexdigest()[:16]
-    if uri.startswith("subidy:song:"):  # streamed, no file: only its loudness has this name
+    if uri.startswith(("subidy:song:", "navidrome:song:")):  # streamed, no file: only its loudness has this name
         return "sb" + hashlib.sha1(uri.encode()).hexdigest()[:16]
     m = _VIDEO.match(uri)
     return m.group(1) if m else None

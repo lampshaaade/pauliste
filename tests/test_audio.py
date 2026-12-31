@@ -276,3 +276,9 @@ async def test_delay_counts_the_sound_not_sent_yet(hub, clock):
     hub.report(a, 1.5, 0)
     a.push(bytes(FRAME_BYTES * RATE // 2))
     assert hub.status()["delay_s"] == 2.0
+
+
+def test_navidrome_settings_are_optional():
+    s = Settings.from_env({**ENV, "NAVIDROME_URL": "https://n.example", "NAVIDROME_USER": "me", "NAVIDROME_PASSWORD": "pw"})
+    assert (s.navidrome_url, s.navidrome_user, s.navidrome_password) == ("https://n.example", "me", "pw")
+    assert Settings.from_env({**ENV, "NAVIDROME_URL": ""}).navidrome_url is None
