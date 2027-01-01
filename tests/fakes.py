@@ -86,6 +86,10 @@ class FakeMopidy:
         for uri in uris:
             await self.enqueue(uri, force=True)
 
+    async def length(self) -> int:
+        self._check()
+        return len(self.tracklist)
+
     async def dequeue(self, tlids: list[int]) -> None:
         self._check()
         self.tracklist = [e for e in self.tracklist if e[0] not in tlids]
@@ -215,6 +219,9 @@ class FakeMixer:
 
     def reset_level(self, deck: int) -> None:
         self.calls.append(("reset", deck))
+
+    def heard(self, deck: int) -> bool:
+        return False
 
     def quiet(self, deck: int) -> bool:
         return deck in self.quiet_decks

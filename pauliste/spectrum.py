@@ -8,6 +8,7 @@ to the TV screen over SSE.
 from __future__ import annotations
 
 import asyncio
+import socket
 import logging
 import time
 from typing import AsyncIterator, Awaitable, Callable
@@ -75,11 +76,21 @@ class Analyzer:
         return list(self._out)
 
 
+def keep_alive(writer: asyncio.StreamWriter) -> None:
+    """A deck gone without a goodbye is noticed in about 20 s: a silent deck sends nothing either."""
+    sock = writer.get_extra_info("socket")
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for option, value in (("TCP_KEEPIDLE", 10), ("TCP_KEEPINTVL", 3), ("TCP_KEEPCNT", 3)):
+        if hasattr(socket, option):
+            sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, option), value)
+
+
 async def pcm_client(host: str, port: int, analyzer: Analyzer, retry_s: float = 2.0) -> None:
     """Read Mopidy's PCM tee forever, reconnecting when Mopidy restarts."""
     while True:
         try:
             reader, writer = await asyncio.open_connection(host, port)
+            keep_alive(writer)
             log.info("spectrum: connected to %s:%s", host, port)
             try:
                 while data := await reader.read(8192):

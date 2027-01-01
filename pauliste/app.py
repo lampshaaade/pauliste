@@ -1095,7 +1095,7 @@ def create_app(
     @app.get("/api/host/playlists", dependencies=[host])
     async def host_playlists():
         found = []
-        for source in filter(None, (player.mopidy, player.site)):
+        for source in filter(None, (player.library, player.site)):
             try:
                 found += await source.list_playlists()
             except Exception:
@@ -1111,7 +1111,7 @@ def create_app(
                 uri = await player.site.find(text)
             if uri is None or (uri.startswith("gerbeur:") and not player.site):
                 return JSONResponse({"error": "bad_playlist"}, status_code=400)
-            source = player.site if player.site and player.site.owns(uri) else player.mopidy
+            source = player.site if player.site and player.site.owns(uri) else player.library
             tracks = await source.expand(uri)
             name = await source.playlist_name(uri) if tracks else None
         except GerbeurError:

@@ -150,6 +150,10 @@ class MopidyClient:
         await self.call("core.playback.play", tlid=added[0]["tlid"])
         return added[0]["tlid"]
 
+    async def length(self) -> int:
+        """Tracks in its list: none after a restart."""
+        return await self.call("core.tracklist.get_length") or 0
+
     async def enqueue(self, uri: str) -> int | None:
         """Put a track after the others: Mopidy downloads it ahead (YouTube) and plays it without a gap."""
         added = await self.call("core.tracklist.add", uris=[uri])

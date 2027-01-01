@@ -20,6 +20,7 @@ import numpy as np
 
 from .audio import RATE, RETRY_S, SLOW_AFTER_S, SLOW_RETRY_S
 from .spectrum import RATE as SPECTRUM_RATE
+from .spectrum import keep_alive
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +29,7 @@ FRAME_BYTES = 4
 MAX_WAITING_S = 0.5  # frames of the non-lead deck kept, the oldest dropped
 LEAD_SILENT_S = 0.1  # the lead sent nothing for this long: the other deck leads
 PUMP_S = 0.05
+HEARD_S = 5.0  # a deck that sent sound this recently is playing
 QUIET_DB = 18.0  # last second this far under the track's average: the end is quiet
 QUIET_MIN_S = 5.0  # sound needed before judging
 
@@ -117,6 +119,10 @@ class Mixer:
     def reset_level(self, deck: int) -> None:
         self._levels[deck].reset()
 
+    def heard(self, deck: int) -> bool:
+        """Its sound still arrives, whatever Mopidy answers."""
+        return self.clock() - self._last_data[deck] < HEARD_S
+
     def quiet(self, deck: int) -> bool:
         return self._levels[deck].quiet()
 
@@ -203,7 +209,10 @@ class Mixer:
 
     async def _pump_loop(self) -> None:
         while True:
-            self.pump()
+            try:
+                self.pump()
+            except Exception:
+                log.exception("sound of the decks")
             await asyncio.sleep(PUMP_S)
 
     async def _read(self, deck: int, host: str, port: int) -> None:
@@ -211,10 +220,14 @@ class Mixer:
         while True:
             try:
                 reader, writer = await asyncio.open_connection(host, port)
+                keep_alive(writer)
                 self._rest[deck] = b""
                 try:
                     while data := await reader.read(3840):
-                        self.feed(deck, data)
+                        try:
+                            self.feed(deck, data)
+                        except Exception:  # one bad chunk must not end the sound of both decks
+                            log.exception("sound of deck %d", deck + 1)
                 finally:
                     last_seen = time.monotonic()
                     writer.close()

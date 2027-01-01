@@ -14,6 +14,8 @@ import time
 from collections import deque
 from typing import Callable
 
+from .spectrum import keep_alive
+
 log = logging.getLogger(__name__)
 
 RATE = 48000
@@ -185,6 +187,7 @@ class AudioHub:
         while True:
             try:
                 reader, writer = await asyncio.open_connection(host, port)
+                keep_alive(writer)
                 log.debug("audio: connected to %s:%s", host, port)  # at every track
                 self._rest = b""
                 try:

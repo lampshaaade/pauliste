@@ -32,7 +32,14 @@ SKIP_FADE_MAX_S = 3.0  # a skip fades like the setting, but never slower than th
 DOWN_RETRY_S = 30  # an unreachable deck is tried again after this long
 FROZEN_S = 60  # not one answer for this long after a first timeout: longer than any YouTube start
 BUSY_GAP_S = 90  # timeouts further apart than this are not the same silence
-RESTART_EVERY_S = 300  # a frozen deck is not restarted more often
+RESTART_EVERY_S = 600  # a frozen deck is not restarted more often
+WARM_S = 60  # a deck just back answers before it can play: a track it refuses then is tried again
+WARM_RETRY_S = 10
+PROBE_S = 30  # the idle deck is asked for news this often, even with nothing to prepare
+LOAD_TRIES = 4  # errors on one track, on either deck, before it is given up
+LOAD_RETRY_S = 5
+FAILS_PER_TICK = 3
+TELL_EVERY_S = 600  # the same deck is announced as unreachable once in this time
 
 
 class _Deck:
@@ -41,6 +48,8 @@ class _Deck:
     def __init__(self, client, clock):
         self._client, self._clock = client, clock
         self._since = self._last = None
+        self._away_at = float("-inf")
+        self.fresh = False  # back from an absence, its volume not set again yet
 
     def __getattr__(self, name):
         method = getattr(self._client, name)
@@ -56,10 +65,20 @@ class _Deck:
                 raise
             except MopidyError:
                 self._since = None
+                if name == "state":
+                    self.was_away()
                 raise
             self._since = None
             return result
         return call
+
+    def was_away(self) -> None:
+        """It was unreachable, or started again: empty, at Mopidy's own volume, its libraries not ready yet."""
+        self._away_at, self.fresh = self._clock(), True
+
+    @property
+    def warming(self) -> bool:
+        return self._clock() - self._away_at < WARM_S
 
     @property
     def frozen(self) -> bool:
@@ -72,24 +91,33 @@ class _AnyDeck:
 
     def __init__(self, player: "DeckPlayer"):
         self._player = player
+        self._slow: dict[int, float] = {}  # deck that let a reading time out -> when to ask it first again
 
     async def _ask(self, method: str, *args):
         p = self._player
         order = [i for i in (0, 1) if await p._usable(i)] or [0, 1]  # a deck back since is seen here, even with nothing playing
+        reading = method in ("lookup", "expand")  # a whole playlist goes through these: one slow answer is enough
+        if reading:
+            order.sort(key=lambda i: p.clock() < self._slow.get(i, 0) or p._deck(i).warming)
         for n, i in enumerate(order):
             try:
-                return await getattr(p._deck(i), method)(*args)
+                found = await getattr(p._deck(i), method)(*args)
+                unsure = p._deck(i).warming or i == 1  # not ready yet, or without this source
+                if reading and not found and unsure and n + 1 < len(order) and p.clock() >= self._slow.get(order[n + 1], 0):
+                    continue  # the other one may know
+                return found
             except MopidyLoadError:
                 raise
-            except MopidyError:
+            except MopidyError as e:
+                if reading and isinstance(e, MopidyBusy):
+                    self._slow[i] = p.clock() + DOWN_RETRY_S
                 if n == len(order) - 1:
                     raise
 
-    async def lookup(self, uri: str):
-        return await self._ask("lookup", uri)
-
-    async def expand(self, uri: str):
-        return await self._ask("expand", uri)
+    def __getattr__(self, method: str):
+        if method.startswith("_"):
+            raise AttributeError(method)
+        return lambda *args: self._ask(method, *args)
 
 
 class DeckPlayer(Player):
@@ -122,7 +150,19 @@ class DeckPlayer(Player):
         self._idle_asked_at = 0.0  # same moment, on the refusals' clock
         self._down: dict[int, float] = {}  # unreachable deck -> when to try it again
         self._idle_reloaded = False  # the prepared track was already loaded a second time
+        self._idle_retry_at = 0.0
+        self._probe_at = 0.0
+        self._retry_at = 0.0  # the current track is not loaded again before this
+        self._tries: tuple[str, int] = ("", 0)  # errors while loading this item
+        self._late: str | None = None  # item whose load timed out: Mopidy may still start it
+        self._heard: str | None = None  # last item seen playing
+        self._fails = 0  # tracks given up in this tick
+        self._told: dict[int, float] = {}
+        self._loaded: set[int] = set()  # decks that hold a track
+        self._volume: int | None = None  # the host's, given again to a deck that restarted
         self.library = _AnyDeck(self)
+        if resolver is not None and getattr(resolver, "mopidy", None) is decks[0]:
+            resolver.mopidy = self.library  # guests can add while the first deck is away
 
     @property
     def idle(self) -> int:
@@ -136,11 +176,14 @@ class DeckPlayer(Player):
 
     # ---- main loop ----------------------------------------------------
     async def _tick(self) -> None:
+        self._fails = 0
         try:
             state = await self._deck(self.live).state()
         except MopidyError as e:
             if isinstance(e, MopidyBusy) and not self._deck(self.live).frozen:
                 return  # busy (a slow YouTube start): looked at again next tick
+            if isinstance(e, MopidyBusy) and self.mixer.heard(self.live):
+                return  # silent to us, but the music goes on
             await self._revive(self.live)
             if not await self._usable(self.idle):
                 self.party.set_mopidy_ok(False)
@@ -151,6 +194,8 @@ class DeckPlayer(Player):
             self.current = None  # replayed from now_playing on the other deck
             state = "stopped"
         self.party.set_mopidy_ok(True)
+        await self._restore_volume(self.live)
+        await self._watch_idle()
         try:
             await self._decide(state)
         except MopidyBusy:
@@ -164,7 +209,8 @@ class DeckPlayer(Player):
         if self.party.closed:
             if self.current or self.party.now_playing:
                 await self._stop_all()
-                heard = self.current is not None and self._seen_playing
+                playing = self.party.now_playing
+                heard = playing is not None and playing.id == self._heard
                 self.current = None
                 self.party.end_play(heard)
             return
@@ -184,7 +230,7 @@ class DeckPlayer(Player):
             return
         if self.current is None:
             if self.party.now_playing:  # restarted mid-track
-                await self._play(self.party.now_playing)
+                await self._play_again(self.party.now_playing, state)
             else:
                 await self._advance()
             return
@@ -203,6 +249,9 @@ class DeckPlayer(Player):
             await self._let_go(self._fading_from)
             self._fading_from = None
 
+        if state == "paused":  # by nobody: a pause that timed out, done late
+            await live.resume()
+            state = "playing"
         pos = await live.position_ms()
         now = self.clock()
         duration = self.current.track.duration_ms
@@ -210,6 +259,8 @@ class DeckPlayer(Player):
             if not self._seen_playing:
                 self._last_change = now  # the start wait counts from here, not from the load
             self._seen_playing = True
+            self._heard = self.current.id
+            self._tries = ("", 0)
             self.party.align_elapsed(pos / 1000)
             if pos != self._last_pos:
                 self._last_pos = pos
@@ -221,8 +272,16 @@ class DeckPlayer(Player):
                     await self._failed("stalled")
                 return
         elif not self._seen_playing:
-            if now - self._started_at >= START_TIMEOUT_S or (state == "stopped" and self._refused(self.current, self._asked_at)):
+            waited = now - self._started_at
+            if self._refused(self.current, self._asked_at):
                 await self._failed("no_start")
+            elif live.warming and waited >= WARM_RETRY_S:
+                await self._later(self.current)
+            elif waited >= START_TIMEOUT_S:
+                if self._count_try(self.current) < LOAD_TRIES and await live.current_uri() != self.current.track.uri:
+                    await self._play(self.current)  # Mopidy restarted before it could start it
+                else:
+                    await self._failed("no_start")
             return
 
         ended = state == "stopped"
@@ -240,9 +299,90 @@ class DeckPlayer(Player):
         if remaining is None or remaining <= END_TOLERANCE_MS:
             await self._advance()
         elif await live.current_uri() != self.current.track.uri:
+            live.was_away()
             await self._play(self.current)  # Mopidy restarted and lost the track
         else:
             await self._failed("interrupted")
+
+    async def _play_again(self, item: QueueItem, state: str) -> None:
+        """The track was asked for, without success so far."""
+        live = self._deck(self.live)
+        if self._late == item.id and state != "stopped" and await live.current_uri() == item.track.uri:
+            self._late = None
+            self.current = item  # started after all
+            self._forget_idle()
+            self.mixer.set_live(self.live)
+            self.mixer.reset_level(self.live)
+            self._start_timers()
+        elif self.clock() >= self._retry_at:
+            await self._play(item)
+
+    async def _load(self, i: int, uri: str) -> None:
+        """A restart nobody saw shows here: the deck was given a track, and its list is empty."""
+        deck = self._deck(i)
+        if i in self._loaded and not await deck.length():
+            deck.was_away()
+            await self._restore_volume(i)
+        self._loaded.discard(i)
+        await deck.load_and_play(uri)
+        self._loaded.add(i)
+
+    def _count_try(self, item: QueueItem) -> int:
+        self._tries = (item.id, self._tries[1] + 1 if self._tries[0] == item.id else 1)
+        return self._tries[1]
+
+    async def _later(self, item: QueueItem) -> None:
+        """The deck is just back and cannot play yet: nothing wrong with the track."""
+        self.current = None
+        self.party.set_now_playing(item)
+        self._retry_at = self.clock() + LOAD_RETRY_S
+        if await self._usable(self.idle) and not self._deck(self.idle).warming:
+            self._hand_over()
+
+    def _hand_over(self) -> None:
+        """The other deck becomes the live one, for the load that follows."""
+        self.live, self._fading_from = self.idle, None
+        self._forget_idle()
+        self._retry_at = 0.0
+
+    async def _watch_idle(self) -> None:
+        """A deck nobody needs for now may freeze or restart too: seen before it is needed."""
+        if self.clock() < self._probe_at:
+            return
+        self._probe_at = self.clock() + PROBE_S
+        i = self.idle
+        if not await self._usable(i):
+            return
+        try:
+            await self._deck(i).state()
+        except MopidyError as e:
+            if isinstance(e, MopidyBusy) and not self._deck(i).frozen:
+                return
+            await self._revive(i)
+            self._mark_down(i)
+            self._forget_idle()
+
+    async def _restore_volume(self, i: int) -> None:
+        deck = self._deck(i)
+        if not deck.fresh:
+            return
+        try:
+            if self._volume is not None:
+                await deck.set_volume(self._volume)
+            deck.fresh = False
+        except MopidyError:
+            log.info("deck %d: volume not set", i + 1)
+
+    async def _failed(self, reason: str) -> None:
+        self._fails += 1
+        if self._fails < FAILS_PER_TICK:
+            await super()._failed(reason)
+            return
+        item = self.current  # enough for one tick: the next one goes on
+        log.warning("track failed (%s): %s", reason, item.track.uri)
+        self._report_failure(item)
+        self.current = None
+        self.party.set_now_playing(None)
 
     def _sounding(self) -> list[int]:
         return [self.live] if self._fading_from is None else [self.live, self._fading_from]
@@ -269,11 +409,12 @@ class DeckPlayer(Player):
     async def _revive(self, i: int) -> None:
         """Start a frozen deck again: it never comes back by itself."""
         now = self.clock()
-        if self.restart is None or not self._deck(i).frozen or now - self._restarted.get(i, float("-inf")) < RESTART_EVERY_S:
+        if self.restart is None or not self._deck(i).frozen or self.mixer.heard(i) or now - self._restarted.get(i, float("-inf")) < RESTART_EVERY_S:
             return
         self._restarted[i] = now
         log.warning("deck %d frozen: restarting it", i + 1)
         if await self.restart(i):
+            self._deck(i).was_away()
             self.party.alert(tr("Platine {n} bloquée : redémarrée toute seule", n=i + 1))
 
     def _time_to_fade(self, remaining: int | None, ended: bool) -> bool:
@@ -327,6 +468,8 @@ class DeckPlayer(Player):
 
     async def _prepare_on_idle(self, wanted: QueueItem | None) -> None:
         idle = self._deck(self.idle)
+        if self.clock() < self._idle_retry_at:
+            return
         if wanted is None:
             if self._idle_item is not None:
                 await idle.stop()
@@ -337,6 +480,8 @@ class DeckPlayer(Player):
             if self._idle_ready:
                 if state == "paused":
                     return
+                idle.was_away()
+                await self._restore_volume(self.idle)
                 self._forget_idle()  # the deck restarted and lost it: load it again
             elif state in ("playing", "paused"):  # paused: by the laptop-absent branch
                 if state == "playing":
@@ -348,8 +493,10 @@ class DeckPlayer(Player):
             elif self._refused(wanted, self._idle_asked_at):
                 self._unplayable_next()
                 return
-            elif self.clock() - self._idle_loaded_at < START_TIMEOUT_S:
+            elif self.clock() - self._idle_loaded_at < (WARM_RETRY_S if idle.warming else START_TIMEOUT_S):
                 return
+            elif idle.warming:
+                pass  # not ready to play yet: loaded again
             elif self._idle_reloaded:
                 self._unplayable_next()
                 return
@@ -363,9 +510,13 @@ class DeckPlayer(Player):
         self._idle_loaded_at = self.clock()
         self._idle_asked_at = self.wall()
         try:
-            await idle.load_and_play(wanted.track.uri)
+            await self._load(self.idle, wanted.track.uri)
         except MopidyLoadError:
-            self._unplayable_next()
+            if idle.warming:
+                self._forget_idle()
+                self._idle_retry_at = self.clock() + WARM_RETRY_S
+            else:
+                self._unplayable_next()
 
     def _unplayable_next(self) -> None:
         item = self._idle_item
@@ -388,15 +539,13 @@ class DeckPlayer(Player):
             self._down[deck] = self.clock() + DOWN_RETRY_S
             return False
         del self._down[deck]
-        if deck != self.live:
-            try:  # started again, it has Mopidy's own volume
-                await self._deck(deck).set_volume(await self._deck(self.live).get_volume())
-            except MopidyError:
-                log.info("deck %d: volume not set", deck + 1)
+        self._deck(deck).fresh = True
+        await self._restore_volume(deck)
         return True
 
     def _mark_down(self, deck: int) -> None:
-        if deck not in self._down:
+        if deck not in self._down and self.clock() - self._told.get(deck, float("-inf")) >= TELL_EVERY_S:
+            self._told[deck] = self.clock()
             self.party.alert(tr("Platine 1 injoignable : pas de fondu enchaîné ; recherche et playlists passent par l'autre platine")
                              if deck == 0 else tr("Platine {n} injoignable : pas de fondu enchaîné", n=deck + 1))
         self._down[deck] = self.clock() + DOWN_RETRY_S
@@ -465,6 +614,7 @@ class DeckPlayer(Player):
         self.party.set_now_playing(item)
         self._start_timers()
         self._seen_playing = True
+        self._heard = item.id
         return True
 
     # ---- transitions without a fade ------------------------------------
@@ -510,7 +660,7 @@ class DeckPlayer(Player):
                 if self._idle_item is not None:
                     await self._let_go(self.idle)
                 self._level(new, item)
-                await self._deck(new).load_and_play(item.track.uri)
+                await self._load(new, item.track.uri)
             if self._fading_from is not None and self._fading_from != new:
                 await self._let_go(self._fading_from)
             if new != self.live:
@@ -520,15 +670,28 @@ class DeckPlayer(Player):
             self.mixer.set_live(new)
             self.mixer.reset_level(new)
         except MopidyLoadError:
+            if self._deck(self.live).warming:
+                await self._later(item)
+                return
             log.warning("unplayable %s", item.track.uri)
             self.current = item
             await self._failed("no_start")
             return
-        except MopidyError:
+        except MopidyError as e:
             log.warning("mopidy unavailable while loading %s", item.track.uri, exc_info=True)
+            self.party.set_mopidy_ok(False)
+            self._late = item.id if isinstance(e, MopidyBusy) else None
+            tries = self._count_try(item)
+            if tries >= LOAD_TRIES:
+                self.current = item
+                await self._failed("no_start")
+                return
             self.current = None
             self.party.set_now_playing(item)
-            self.party.set_mopidy_ok(False)
+            if tries == 2 and await self._usable(self.idle):
+                self._hand_over()
+            elif tries > 2:
+                self._retry_at = self.clock() + LOAD_RETRY_S
             return
         self._start_timers()
 
@@ -548,19 +711,23 @@ class DeckPlayer(Player):
                 return False  # already over
             if now is None and self.listening and not self.listening():
                 return False
-            if self.party.paused_at is not None:
-                for i in self._sounding():  # a skip plays the next track: the fade needs the old one running
-                    await self._deck(i).resume()
+            paused = self.party.paused_at is not None
+            if paused:
                 self.party.set_paused(False)
             self.party.skipping = now.id if now else None
+            self._fails = 0
             try:
+                if paused:
+                    for i in self._sounding():  # a skip plays the next track: the fade needs the old one running
+                        await self._sound(i, "resume")
                 # the laptop keeps its buffer: the current track fades out from where it is heard
                 if not (self._fading_from is None and self._idle_ready and self.current is not None
                         and await self._fade(min(float(self.party.fade_s), SKIP_FADE_MAX_S))):
                     if self.on_skip:
                         self.on_skip()  # a cut: the laptop drops what it has not played yet
+                    self.current = None  # first: a deck that does not answer must not bring the track back
+                    self._retry_at = 0.0
                     await self._stop_all()
-                    self.current = None
                     await self._advance()
             except MopidyError as e:
                 if not isinstance(e, MopidyBusy):
@@ -586,9 +753,12 @@ class DeckPlayer(Player):
             await self._sound(i, "resume")
 
     async def get_volume(self) -> int:
-        return await self._deck(self.live).get_volume()
+        if self._volume is None:  # then only changed from here: the host page never waits for a deck
+            self._volume = await self._deck(self.live).get_volume()
+        return self._volume
 
     async def set_volume(self, level: int) -> None:
+        self._volume = level
         await self._deck(self.live).set_volume(level)
         if self.idle not in self._down:
             try:
