@@ -5,6 +5,8 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -456,3 +458,63 @@ def test_logwatch_runs_without_its_control_port(tmp_path):
         s.bind(("127.0.0.1", 0))
         s.listen()
         assert mod.run([sys.executable, "-c", "raise SystemExit(3)"], mod.Watch(tmp_path / "x.json"), control=s.getsockname()) == 3
+
+
+def _patch_mopidy():
+    spec = importlib.util.spec_from_file_location("patch_mopidy", MOPIDY / "patch_mopidy.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.patch
+
+
+MOPIDY_CALLBACK = '''import logging
+logger = logging.getLogger(__name__)
+
+
+class ProxyCall:
+    def __init__(self, **kw):
+        pass
+
+
+class PlaybackController:
+    def _on_about_to_finish_callback(self) -> None:
+        self.core.actor_ref.ask(
+            ProxyCall(
+                attr_path=("playback", "_on_about_to_finish"),
+                args=(),
+                kwargs={},
+            ),
+        )
+
+    def _on_about_to_finish(self) -> None:
+        pass
+'''
+
+
+def test_the_end_of_a_track_never_waits_for_ever_on_mopidy(monkeypatch):
+    # Stopped right at its end, a track waited for Mopidy, which waited for the track: the deck froze for good.
+    class Timeout(Exception):
+        pass
+
+    monkeypatch.setitem(sys.modules, "pykka", types.SimpleNamespace(Timeout=Timeout))
+    asked = []
+
+    def ask(message, timeout=None):
+        asked.append(timeout)
+        raise Timeout
+
+    ns = {"__name__": "playback"}
+    exec(_patch_mopidy()(MOPIDY_CALLBACK), ns)
+    controller = ns["PlaybackController"]()
+    controller.core = types.SimpleNamespace(actor_ref=types.SimpleNamespace(ask=ask))
+    controller._on_about_to_finish_callback()
+    assert len(asked) == 1 and 0 < asked[0] < 10  # Pauliste gives a call 10 s
+
+
+def test_mopidy_patch_refuses_a_changed_mopidy():
+    with pytest.raises(SystemExit):
+        _patch_mopidy()(MOPIDY_CALLBACK.replace("actor_ref.ask", "actor_ref.tell"))
+
+
+def test_mopidy_image_applies_the_mopidy_patch():
+    assert "patch_mopidy.py" in (MOPIDY / "Dockerfile").read_text(encoding="utf-8")

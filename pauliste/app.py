@@ -1282,7 +1282,8 @@ def build_player(settings: Settings, party: Party, mopidy, resolver, http, hub: 
         decks = [mopidy, MopidyClient(settings.mopidy_url_b, http)]
         player = DeckPlayer(party, decks, mixer, resolver, settings.fallback_uris,
                             loudness=Loudness(Path(settings.status_dir) / "loudness"),
-                            listening=someone_listening(hub, radio), on_skip=hub.flush, refusals=refusals)
+                            listening=someone_listening(hub, radio), on_skip=hub.flush, refusals=refusals,
+                            restart=lambda i: restart_player(http, (settings.mopidy_url, settings.mopidy_url_b)[i]))
         return player, mixer
     player = Player(
         party, mopidy, resolver, settings.fallback_uris,

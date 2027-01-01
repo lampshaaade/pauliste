@@ -194,6 +194,7 @@
   "Pauliste, soirée du {day}": "Pauliste, party of {day}",
   "Personne pour l'instant": "Nobody yet",
   "Platine 1 injoignable : pas de fondu enchaîné ; recherche et playlists passent par l'autre platine": "Deck 1 unreachable: no crossfade; search and playlists go through the other deck",
+  "Platine {n} bloquée : redémarrée toute seule": "Deck {n} was frozen: restarted by itself",
   "Platine {n} injoignable : pas de fondu enchaîné": "Deck {n} unreachable: no crossfade",
   "Playlist : {name}": "Playlist: {name}",
   "Playlist YouTube de la soirée": "The party's YouTube playlist",

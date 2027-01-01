@@ -24,6 +24,9 @@ RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed --no-
         "Mopidy-YouTube==4.0.4" "Mopidy-Subidy==1.1.0" "yt-dlp[default]==2026.12.12" ytmusicapi
 COPY bandcamp /tmp/bandcamp
 RUN pip3 install --no-cache-dir --break-system-packages --no-deps --no-build-isolation /tmp/bandcamp && rm -r /tmp/bandcamp
+COPY patch_mopidy.py /tmp/patch_mopidy.py
+RUN python3 /tmp/patch_mopidy.py "$(python3 -c 'import mopidy.core._playback as m; print(m.__file__)')" \
+    && python3 -c "import mopidy.core._playback" && rm /tmp/patch_mopidy.py
 COPY patch_subidy.py /tmp/patch_subidy.py
 RUN python3 /tmp/patch_subidy.py "$(python3 -c 'import mopidy_subidy.subsonic_api as m; print(m.__file__)')" \
     && rm /tmp/patch_subidy.py
