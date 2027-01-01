@@ -83,6 +83,7 @@ class Party:
         self.history = history or History()  # in memory unless given a file
         self.history_version = 0  # tells the pages to read it again
         self.skipping: str | None = None  # item the host is skipping right now
+        self.skip_asked: str | None = None  # item to skip as soon as possible ("" = nothing was playing)
         self.guests: dict[str, Guest] = {}  # guest id -> Guest
         self._devices: dict[str, str] = {}  # device token -> guest id
         self.removals = 0  # guests removed: tells their pages to ask who they are again
@@ -113,6 +114,7 @@ class Party:
         self.save_delay = save_delay  # snapshots grouped: at most one write per save_delay
         self._save_timer: asyncio.TimerHandle | None = None
         self._subscribers: set[asyncio.Queue] = set()
+        self._watchers: set[asyncio.Event] = set()  # host pages: they also follow the player
         self._lock = asyncio.Lock()
 
     # ---- guests -------------------------------------------------------
@@ -399,7 +401,14 @@ class Party:
             guest = self.guests.get(item.guest_id) if item.guest_id else None
             self.history.start(item, self.clock(), guest.name if guest else None)
         self.now_playing = item
+        if self.skip_asked is not None and self.skip_asked != (item.id if item else ""):
+            self.skip_asked = None  # done, or over by itself
         self._changed()
+
+    def set_skip_asked(self, item_id: str | None) -> None:
+        if item_id != self.skip_asked:
+            self.skip_asked = item_id
+            self.poke()  # the guests' pages do not show it
 
     def end_play(self, heard: bool) -> None:
         """The party closes: the track counts only if it was heard."""
@@ -547,6 +556,7 @@ class Party:
         state["alerts"] = list(self.alerts)
         state["fallback"] = [dict(f) for f in self.fallback]
         state["mopidy_ok"] = self.mopidy_ok
+        state["skipping"] = self.skip_asked is not None
         state["themes"] = [{"id": k, "name": tr(v)} for k, v in THEMES.items()]
         state["visual_styles"] = [{"id": k, "name": tr(v)} for k, v in VISUAL_STYLES.items()]
         state["settings"] = {
@@ -569,8 +579,22 @@ class Party:
     def unsubscribe(self, q: asyncio.Queue) -> None:
         self._subscribers.discard(q)
 
+    def watch(self) -> asyncio.Event:
+        """Set at each change of the party or of the player."""
+        event = asyncio.Event()
+        self._watchers.add(event)
+        return event
+
+    def unwatch(self, event: asyncio.Event) -> None:
+        self._watchers.discard(event)
+
+    def poke(self) -> None:
+        for event in self._watchers:
+            event.set()
+
     def _changed(self) -> None:
         self._save_soon()
+        self.poke()
         if not self._subscribers:
             return
         data = json.dumps(self.public_state(), ensure_ascii=False)  # once for every page listening

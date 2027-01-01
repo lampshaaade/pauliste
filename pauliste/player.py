@@ -43,6 +43,7 @@ FALLBACK_TRIES = 5  # Spotify tracks looked up on YouTube per tick before giving
 
 class Player:
     decks = False  # one Mopidy: no crossfade
+    loading = False  # the track playing is still being loaded (two decks only)
 
     def next_status(self) -> dict | None:
         """The next track and whether it is loaded (two decks only)."""
@@ -89,7 +90,9 @@ class Player:
         self._unloadable: set[str] = set()  # item ids Mopidy refused to load ahead
         self._plan_retry_at = 0.0
         self._reserve_retry_at = 0.0
-        self._lock = asyncio.Lock()  # tick and host skip never interleave
+        self._turn = asyncio.Lock()  # one tick at a time
+        self._lock = asyncio.Lock()  # held to change anything: tick and host actions never interleave
+        self._wake = asyncio.Event()  # something to do before the next tick is due
 
     # ---- main loop ----------------------------------------------------
     async def run(self, interval: float = 1.0) -> None:
@@ -98,12 +101,20 @@ class Player:
                 await self.tick()
             except Exception:  # never let the loop die
                 log.exception("player tick failed")
-            await asyncio.sleep(interval)
+            try:
+                await asyncio.wait_for(self._wake.wait(), interval)
+            except asyncio.TimeoutError:
+                pass
+            self._wake.clear()
 
     async def tick(self) -> None:
-        async with self._lock:
-            await self._tick()
+        async with self._turn, self._lock:
+            await self._turn_once()
             self.party.set_auto_next(self._reserve[0] if self._reserve else None)
+
+    async def _turn_once(self) -> None:
+        if not await self._skip_if_asked():
+            await self._tick()
 
     async def _tick(self) -> None:
         try:
@@ -446,29 +457,67 @@ class Player:
         self._fallback = uris
 
     # ---- host controls ------------------------------------------------
-    async def skip(self, item_id: str | None = None) -> bool:
+    def _may_skip(self, item_id: str | None) -> bool:
+        now = self.party.now_playing
+        if self.party.closed:
+            return False
+        if item_id is not None and (now is None or now.id != item_id):
+            return False  # already over
+        return now is not None or not self.listening or self.listening()  # else nothing to skip, and nobody to hear the next one
+
+    async def ask_skip(self, item_id: str | None = None) -> str | None:
         """Move on. With item_id, only if that track is still the one playing: the
-        laptop plays a few seconds late, so the host may be hearing the previous one."""
-        async with self._lock:
-            if self.party.closed:
-                return False
-            now = self.party.now_playing
-            if item_id is not None and (now is None or now.id != item_id):
-                return False  # already over
-            if now is None and self.listening and not self.listening():
-                return False  # nothing to skip, and nobody to hear the next one
-            self.party.set_paused(False)  # a skip plays the next track
-            self.party.skipping = now.id if now else None
-            try:
-                if self.on_skip:  # silence now: loading the next track can take seconds
-                    await self.mopidy.stop()
-                    self.on_skip()
-                await self._advance()
-            except MopidyError:
-                self.party.set_mopidy_ok(False)
-            finally:
-                self.party.skipping = None
-            return True
+        laptop plays a few seconds late, so the host may be hearing the previous one.
+        Never waits for a track to load: "done", "asked" (the next tick does it) or None (refused)."""
+        if not self._may_skip(item_id):
+            return None
+        return self._ask()
+
+    def _ask(self) -> str:
+        now = self.party.now_playing
+        self.party.set_skip_asked(now.id if now else "")
+        self._wake.set()
+        return "asked"
+
+    async def skip(self, item_id: str | None = None) -> bool:
+        """Same, and waits until it is done."""
+        how = await self.ask_skip(item_id)
+        if how == "asked":
+            await self.tick()
+        return how is not None
+
+    async def _skip_if_asked(self) -> bool:
+        """True when this tick was spent on a skip."""
+        asked, now = self.party.skip_asked, self.party.now_playing
+        if asked is None:
+            return False
+        if self.party.closed or asked != (now.id if now else ""):
+            self.party.set_skip_asked(None)  # over by itself meanwhile
+            return False
+        if self._skip_waits():
+            return False
+        try:
+            await self._skip_now(now)
+        finally:
+            if self.party.skip_asked == asked:
+                self.party.set_skip_asked(None)
+        return True
+
+    def _skip_waits(self) -> bool:
+        return False
+
+    async def _skip_now(self, now: QueueItem | None) -> None:
+        self.party.set_paused(False)  # a skip plays the next track
+        self.party.skipping = now.id if now else None
+        try:
+            if self.on_skip:  # silence now: loading the next track can take seconds
+                await self.mopidy.stop()
+                self.on_skip()
+            await self._advance()
+        except MopidyError:
+            self.party.set_mopidy_ok(False)
+        finally:
+            self.party.skipping = None
 
     async def seek(self, item_id: str, position_ms: int) -> bool:
         """Host moves within the track playing. False if it is no longer the one playing."""
@@ -485,9 +534,13 @@ class Player:
                 return False
             if self.on_skip:
                 self.on_skip()  # the laptop drops what it holds: the new place is heard at once
+            self._acted()
             self.party.set_elapsed(position_ms / 1000)
             self._last_pos, self._last_change = position_ms, self.clock()
             return True
+
+    def _acted(self) -> None:
+        """The host has just changed something, perhaps while a tick was waiting for Mopidy."""
 
     def _can_seek(self) -> bool:
         return True
@@ -505,6 +558,7 @@ class Player:
             except MopidyError:
                 self.party.set_mopidy_ok(False)
                 return False
+            self._acted()
             self.party.set_paused(True)
             return True
 
@@ -517,8 +571,11 @@ class Player:
             except MopidyError:
                 self.party.set_mopidy_ok(False)
                 return False
+            self._acted()
             self.party.set_paused(False)
             self._last_change = self.clock()  # the stall check starts again from now
+            if not self._seen_playing:
+                self._started_at = self._last_change  # and so does the wait for its start
             return True
 
     async def _pause_decks(self) -> None:
@@ -527,8 +584,13 @@ class Player:
     async def _resume_decks(self) -> None:
         await self.mopidy.resume()
 
-    async def set_volume(self, level: int) -> None:
-        await self.mopidy.set_volume(level)
+    async def set_volume(self, level: int) -> bool:
+        """False when it will only be done later: the deck is busy."""
+        try:
+            await self.mopidy.set_volume(level)
+        except MopidyError:
+            return False
+        return True
 
     async def get_volume(self) -> int:
         return await self.mopidy.get_volume()

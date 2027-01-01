@@ -177,8 +177,8 @@ class MopidyClient:
         stale = [t["tlid"] for t in tl[:at]] + [t["tlid"] for t in after[same:]]
         if stale:
             await self.call("core.tracklist.remove", criteria={"tlid": stale})
-        if uris[same:]:
-            await self.call("core.tracklist.add", uris=uris[same:])
+        for uri in uris[same:]:  # one by one: each takes seconds, and a pause or a skip goes in between
+            await self.call("core.tracklist.add", uris=[uri])
 
     async def dequeue(self, tlids: list[int]) -> None:
         if tlids:
