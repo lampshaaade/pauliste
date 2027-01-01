@@ -4,9 +4,11 @@ The tick gives its lock back during loads, lookups and readings. Whatever the mo
 served at once and both decks end in a state that makes sense."""
 
 import asyncio
+import random
 
 import pytest
 
+from pauliste.models import QueueItem
 from pauliste.mopidy import MopidyBusy, MopidyError, MopidyLoadError
 from tests.test_decks import T, env, prepared  # noqa: F401  (env: fixture)
 
@@ -263,3 +265,55 @@ async def test_a_position_read_before_the_host_moved_is_not_used(env, what):
     await tick
     assert e.fades() == ([] if what == "seek" else [("fade", 1, 3.0)])
     assert e.clock.t - e.party.now_playing_since == pytest.approx(30 if what == "seek" else 0)
+
+
+@pytest.mark.parametrize("seed", range(40))
+async def test_host_taps_at_random_moments(env, seed):
+    """Each call takes a random time, and sometimes fails; the host taps without waiting for the ticks."""
+    e, rng = env, random.Random(seed)
+    e.party.add_fallback("subidy:playlist:fb", "P", 1)
+    faults = seed % 2
+
+    def slow(real, name):
+        async def call(*args):
+            for _ in range(rng.randrange(40 if name in SLOW else 6)):
+                await asyncio.sleep(0)
+            if faults and rng.random() < 0.02:
+                raise rng.choice([MopidyBusy, MopidyError])("x")
+            return await real(*args)
+        return call
+    for deck in (e.a, e.b):
+        for name in SLOW | {"pause", "resume", "stop", "seek", "length", "set_volume"}:
+            setattr(deck, name, slow(getattr(deck, name), name))
+
+    async def ticks():
+        for _ in range(150):
+            e.clock.t += 0.25
+            for deck in (e.a, e.b):
+                if deck.state_value == "playing":
+                    deck.position += 250
+            await e.player.tick()
+            e.mixer.fading = e.mixer.fading and rng.random() < 0.8
+
+    async def host():
+        while not ticking.done():
+            for _ in range(rng.randrange(120)):
+                await asyncio.sleep(0)
+            await act(e, rng.choice(["skip", "skip", "pause", "resume", "seek", "volume"]))
+            if len(e.party.queue) < 2:
+                e.party.queue.add(QueueItem(f"q{rng.random()}", rng.choice(T), None, e.clock.t))
+    ticking = asyncio.create_task(ticks())
+    await asyncio.wait_for(asyncio.gather(ticking, host()), 20)
+    faults = 0
+    await e.player.resume()
+    for _ in range(4 * 45):  # a deck marked unreachable is tried again after 30 s
+        e.mixer.fading = False
+        await e.tick()
+    p, now = e.player, e.party.now_playing
+    live, idle = p.deck_clients[p.live], p.deck_clients[p.idle]
+    assert not p._lock.locked() and p._away is None and e.party.skip_asked is None and e.party.paused_at is None
+    assert p.current is now and live.current == now.track.uri and live.state_value == "playing"
+    assert idle.state_value != "playing" and e.mixer.live == p.live
+    assert p._idle_ready and idle.state_value == "paused" and idle.current == p._idle_item.track.uri
+    assert e.party.mopidy_ok and not p._down
+    assert e.a.volume == e.b.volume

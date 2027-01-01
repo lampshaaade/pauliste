@@ -701,6 +701,7 @@ function listen() {
   if (es) return;
   es = new EventSource("/api/host/events");
   es.onmessage = (e) => got(JSON.parse(e.data));
+  es.onerror = () => refresh(); // the PIN, the standby? It connects again by itself
 }
 function catchUp(quietMs) { // the phone was asleep, or changed network: the stream may be dead without a word
   if (!state || performance.now() - gotAt < quietMs) return;
