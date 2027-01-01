@@ -5,7 +5,7 @@ import httpx
 import pytest
 import respx
 
-from pauliste.app import client_ip, create_app, sse_events
+from pauliste.app import client_ip, create_app, host_events, sse_events
 from pauliste.config import Settings
 from pauliste.fairqueue import FairQueue
 from pauliste.models import QueueItem, Track
@@ -153,8 +153,54 @@ async def host(client):
     assert (await client.post("/api/host/login", json={"pin": "1234"})).status_code == 200
 
 
+async def test_host_command_brings_the_new_state_when_asked(env):
+    client, party, *_ = env
+    await host(client)
+    first = (await client.get("/api/host/state")).json()
+    r = (await client.post("/api/host/fade?state=1", json={"seconds": 9})).json()
+    assert r["ok"] and r["state"]["settings"]["fade_s"] == 9 and "volume" in r["state"]
+    assert r["state"]["at"][0] == first["at"][0] and r["state"]["at"][1] > first["at"][1]
+    assert "state" not in (await client.post("/api/host/fade?state=1", json={"seconds": "x"})).json()
+    client.cookies.delete("host")
+    assert "state" not in (await client.post("/api/host/fade?state=1", json={"seconds": 9})).json()
+    assert (await client.get("/api/host/events")).status_code == 401
+    r = await client.post("/api/host/login?state=1", json={"pin": "1234"})
+    assert r.json() == {"ok": True} and "host=" in str(r.headers)
+
+
+async def test_host_state_does_not_wait_for_a_slow_player(env):
+    client, _, fake, _ = env
+    await host(client)
+    fake.get_volume = asyncio.Event().wait
+    r = await asyncio.wait_for(client.get("/api/host/state"), 2)
+    assert r.json()["volume"] is None
+
+
+async def test_host_events_follow_the_party_and_the_player(env):
+    _, party, _, app = env
+
+    async def here():
+        return False
+    stream = host_events(app.state.host_view, party, here, every_s=5, gap_s=0)
+    read = lambda s: json.loads(s.removeprefix("data: "))  # noqa: E731
+    assert read(await anext(stream))["skipping"] is False
+    party.set_skip_asked("x")
+    assert read(await asyncio.wait_for(anext(stream), 1))["skipping"] is True
+    party.join("a", "Alice"), party.join("b", "Bob")
+    assert len(read(await asyncio.wait_for(anext(stream), 1))["guests"]) == 2  # one message for both
+    await stream.aclose()
+    assert not party._watchers
+
+
+async def test_add_answers_with_the_guest_s_page(env):
+    client, *_ = env
+    await joined(client)
+    r = (await client.post("/api/add", json={"text": LINK})).json()
+    assert r["me"]["balance"] == 2 and [t["id"] for t in r["me"]["mine"]] == [r["item"]["id"]]
+
+
 async def test_host_skip_remove_grant_ban(env):
-    client, party, fake, _ = env
+    client, party, fake, app = env
     await joined(client)
     await client.post("/api/add", json={"text": LINK})
     await client.post("/api/add", json={"text": LINK2})
@@ -163,7 +209,9 @@ async def test_host_skip_remove_grant_ban(env):
     item_id = party.queue.ordered()[1].id
     assert (await client.post("/api/host/remove", json={"item_id": item_id})).status_code == 200
     assert party.tokens.balance(gid) == 2
-    assert (await client.post("/api/host/skip")).status_code == 200
+    r = await client.post("/api/host/skip")
+    assert r.json() == {"ok": True, "skipped": True, "pending": True} and fake.played == []  # the answer does not wait for the load
+    await app.state.player.tick()
     assert fake.played == [YT.uri]
     r = await client.post("/api/host/skip", json={"item_id": "already-over"})
     assert r.status_code == 200 and r.json() == {"ok": True, "skipped": False} and fake.played == [YT.uri]

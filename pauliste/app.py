@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import hmac
 import io
+import itertools
 import json
 import logging
 import math
@@ -69,6 +70,8 @@ RADIO_PATHS = ("/radio", "/api/radio", "/api/events", "/api/spectrum", "/api/art
 RADIO_HOST_PUBLIC = ("/healthz", "/i18n.js", "/radio.mp3", "/radio.m3u", "/pauliste.m3u")
 PRESENCE_S = 1.0
 LISTENERS_S = 30.0
+HOST_EVERY_S, HOST_GAP_S = 4.0, 0.1
+VOLUME_S = 0.5  # the host page does not wait longer for a player to tell its volume
 SAVE_DELAY_S = 1.0  # party snapshots: one write per second at most
 
 
@@ -93,7 +96,12 @@ class ReadableRoute(APIRoute):
         handler = super().get_route_handler()
 
         async def handle(request: Request) -> Response:
-            return await handler(ReadableRequest(request.scope, request.receive))
+            resp = await handler(ReadableRequest(request.scope, request.receive))
+            if request.method == "POST" and resp.status_code == 200 and request.query_params.get("state") \
+                    and request.url.path.startswith("/api/host/") and "set-cookie" not in resp.headers:
+                # The host's page has just acted: what it must show comes with the answer, not one round trip later.
+                resp = JSONResponse({**json.loads(resp.body), "state": await request.app.state.host_view()})
+            return resp
         return handle
 
 
@@ -142,6 +150,25 @@ async def sse_events(
             yield f"data: {state}\n\n"  # serialized once by the party for every page
     finally:
         party.unsubscribe(q)
+
+
+async def host_events(
+    view: Callable[[], Awaitable[dict]], party: Party, is_disconnected: Callable[[], Awaitable[bool]],
+    every_s: float = HOST_EVERY_S, gap_s: float = HOST_GAP_S,
+) -> AsyncIterator[str]:
+    """The host page's state at each change, and now and then for what changes by itself (tokens, laptop)."""
+    changed = party.watch()
+    try:
+        while not await is_disconnected():
+            changed.clear()
+            yield f"data: {json.dumps(await view(), ensure_ascii=False)}\n\n"
+            await asyncio.sleep(gap_s)  # changes come in bursts
+            try:
+                await asyncio.wait_for(changed.wait(), every_s)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        party.unwatch(changed)
 
 
 def parse_stats(text: str) -> tuple[float, int] | None:
@@ -308,6 +335,7 @@ def create_app(
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.router.route_class = ReadableRoute
     app.state.health = health
+    app.state.player = player
     app.state.playing = app.state.waker = None  # tasks that standby stops
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
@@ -664,7 +692,7 @@ def create_app(
             result = await party.add_uri(device, str(body["uri"]))
         else:
             result = await party.add(device, str(body.get("text", "")))
-        return JSONResponse(result.to_dict(), status_code=200 if result.ok else 400)
+        return JSONResponse({**result.to_dict(), "me": guest_view(device)}, status_code=200 if result.ok else 400)
 
     @app.post("/api/cancel")
     async def cancel(request: Request, body: dict = Body(...)):
@@ -688,7 +716,7 @@ def create_app(
         if not search_limit.hit(device or client_ip(request)):
             return JSONResponse({"error": "slow_down"}, status_code=429)
         try:
-            tracks = await party.resolver.search(q, source or None)
+            tracks = await party.resolver.search(q, source or None, gone=request.is_disconnected)
         except MopidyError:
             return JSONResponse({"error": "source_down" if source else "unavailable"}, status_code=503)
         pending = [i.track for i in party.queue.ordered()]
@@ -932,13 +960,17 @@ def create_app(
     async def host_visualizer(body: dict = Body(...)):
         return set_visualizer(body)
 
-    @app.get("/api/host/state", dependencies=[host])
-    async def host_state():
-        data = party.host_state()
+    boot, views = secrets.token_hex(4), itertools.count(1)
+
+    async def host_view() -> dict:
         try:
-            data["volume"] = await player.get_volume()
+            volume = await asyncio.wait_for(player.get_volume(), VOLUME_S)
         except Exception:
-            data["volume"] = None
+            volume = None
+        data = party.host_state()  # nothing is awaited from here on: a higher number is a later state
+        data["at"] = [boot, next(views)]
+        data["volume"] = volume
+        data["loading"] = player.loading
         data["player"] = hub.status() if hub else None
         data["radio"] = {"on": party.radio, "listeners": radio.count,
                          "page": radio_invite, "url": radio_base + radio_url("pauliste.m3u")} if radio else None
@@ -948,6 +980,20 @@ def create_app(
         data["next_ready"] = player.next_status()
         data["blocked"] = {"code": code_limit.blocking, "pin": login_limit.blocking or slow_login.blocking}
         return data
+
+    app.state.host_view = host_view
+
+    @app.get("/api/host/state", dependencies=[host])
+    async def host_state():
+        return await host_view()
+
+    @app.get("/api/host/events", dependencies=[host])
+    async def host_stream(request: Request):
+        return StreamingResponse(
+            host_events(host_view, party, request.is_disconnected),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @app.post("/api/host/unblock", dependencies=[host])
     async def host_unblock():
@@ -959,8 +1005,8 @@ def create_app(
     @app.post("/api/host/skip", dependencies=[host])
     async def host_skip(body: dict | None = Body(None)):
         item_id = (body or {}).get("item_id")
-        skipped = await player.skip(item_id if isinstance(item_id, str) else None)
-        return {"ok": True, "skipped": skipped}
+        how = await player.ask_skip(item_id if isinstance(item_id, str) else None)
+        return {"ok": True, "skipped": how is not None, **({"pending": True} if how == "asked" else {})}
 
     @app.post("/api/host/seek", dependencies=[host])
     async def host_seek(body: dict = Body(...)):
@@ -1048,8 +1094,7 @@ def create_app(
 
     @app.post("/api/host/volume", dependencies=[host])
     async def host_volume(body: dict = Body(...)):
-        await player.set_volume(int(body.get("level", 50)))
-        return {"ok": True}
+        return {"ok": await player.set_volume(int(body.get("level", 50)))}
 
     @app.post("/api/host/settings", dependencies=[host])
     async def host_settings(body: dict = Body(...)):

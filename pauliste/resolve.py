@@ -88,9 +88,10 @@ class Resolver:
         track = await self._lookup(uri)
         return await self.to_youtube(track) if track.source == "spotify" else track
 
-    async def search(self, text: str, source: str | None = None) -> list[Track]:
+    async def search(self, text: str, source: str | None = None, gone=None) -> list[Track]:
         """Spotify first, then the library (Navidrome and Subsonic), then YouTube only if still short of results; or one
-        source only (SEARCH_SOURCES). Raises MopidyError only if every source asked failed."""
+        source only (SEARCH_SOURCES). Raises MopidyError only if every source asked failed.
+        gone: async, true once the guest has typed on. Mopidy does one thing at a time: no use keeping it busy."""
         if source is not None and source not in SEARCH_SOURCES:
             raise ValueError(f"unknown search source: {source}")
         sources = [SEARCH_SOURCES[source]] if source else list(SEARCH_SOURCES.values())
@@ -101,6 +102,8 @@ class Resolver:
         for source in sources:
             if source == SEARCH_SOURCES["youtube"] and len(found) >= SEARCH_ENOUGH:
                 break
+            if asked and gone and await gone():
+                return []
             asked += 1
             try:
                 hits = await self.mopidy.search({"any": [text]}, source)

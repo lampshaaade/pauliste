@@ -312,3 +312,17 @@ async def test_navidrome_share_is_asked_to_navidrome(subsonic):
         r = Resolver(FakeMopidy([SONG, NAVI_SONG]), http, subsonic, SubsonicCreds(NAVI, "host", "pw"))
         link = parse_link(f"{NAVI}/share/Zz9", subsonic_url=subsonic and SUB, navidrome_url=NAVI)
         assert await r.resolve(link) == NAVI_SONG
+
+
+async def test_search_stops_when_the_guest_has_typed_on():
+    """Mopidy does one thing at a time: a search nobody reads any more would hold the host's pause."""
+    asked = []
+
+    class Library:
+        async def search(self, query, uris):
+            asked.append(uris)
+            return []
+
+    async def gone():
+        return True
+    assert await Resolver(Library(), None).search("abc", gone=gone) == [] and len(asked) == 1
