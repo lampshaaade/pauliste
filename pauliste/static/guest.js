@@ -121,11 +121,14 @@ function tickNext() {
 }
 
 let likeSeq = 0; // likes asked for: an answer from before a tap must not undo it
+let meSeq = 0; // an older answer must not replace a newer one
+function showMe(data) { meSeq++; me = data; renderMe(); }
 async function refreshMe() {
-  const seq = likeSeq;
+  const seq = likeSeq, mine = ++meSeq;
   const { status, data } = await api("/api/me");
+  if (mine !== meSeq) return;
   if (seq !== likeSeq) delete data.liked;
-  if (status === 200) { me = data; renderMe(); }
+  if (status === 200) showMe(data);
 }
 
 // ---- my tracks: where they are in the queue, and taking one back -------
@@ -155,13 +158,14 @@ async function onMineClick(e) {
   if (!btn || btn.disabled) return;
   btn.disabled = true;
   try {
-    const { data } = await api("/api/cancel", { id: btn.dataset.cancel });
+    const seq = likeSeq, { data } = await api("/api/cancel", { id: btn.dataset.cancel });
+    if (seq !== likeSeq) delete data.liked;
+    if (data.guest) { showMe(data); btn.disabled = false; } // the answer brings the page's new state
     if (!data.ok || !("failed" in btn.dataset)) banner(data.ok ? tr("Titre retiré, jeton rendu.") : errorText(data.error), !!data.ok);
   } catch (_) {
     banner(MESSAGES.network(), false);
     btn.disabled = false;
   }
-  refreshMe().catch(() => {});
 }
 
 // The shared state does not say whose tracks are whose: ask again when the queue has moved.
@@ -172,7 +176,7 @@ function watchQueue(s) {
   if (seen === queueSeen) return;
   const first = queueSeen === null;
   queueSeen = seen;
-  if (first || !me || !me.guest) return;
+  if (first || (me && !me.guest)) return;
   clearTimeout(mineTimer);
   mineTimer = setTimeout(() => refreshMe().catch(() => {}), 200 + Math.random() * 1000);
 }
@@ -338,10 +342,12 @@ function listen() {
 // ---- actions ----------------------------------------------------------
 async function join(e) {
   e.preventDefault();
-  const { status, data } = await api("/api/join", { name: $("name").value });
+  const btn = e.submitter;
+  btn?.setAttribute("aria-busy", "true");
+  const { status, data } = await api("/api/join", { name: $("name").value }).catch(() => ({ status: 0, data: { error: "network" } }));
+  btn?.removeAttribute("aria-busy");
   if (status !== 200) { banner(errorText(data.error), false); return; }
-  me = data;
-  renderMe();
+  showMe(data);
   refreshManifest();
   const r = data.add_result;
   if (r) banner(r.ok ? addedText(r) : errorText(r.error, r.seconds_to_next), r.ok);
@@ -350,19 +356,25 @@ async function join(e) {
 // ---- add: search results or a pasted link ------------------------------
 function addedText(r) { return r.approval ? TO_APPROVE : ADDED; }
 
+let adding = false;
 async function sendAdd(body, btn) {
+  if (adding) return;
+  adding = true;
   if (btn) btn.disabled = true;
+  searchStatus(tr("Ajout en cours…")); // finding it on YouTube takes seconds
   try {
-    const { status, data } = await api("/api/add", body);
-    if (status === 0) throw new Error();
+    const seq = likeSeq, { data } = await api("/api/add", body);
+    searchStatus("");
+    if (data.me && data.me.guest) { if (seq !== likeSeq) delete data.me.liked; showMe(data.me); }
     banner(data.ok ? addedText(data) : errorText(data.error, data.seconds_to_next), !!data.ok);
     if (data.ok) clearSearch();
     else if (btn) btn.disabled = false;
   } catch (_) {
+    searchStatus("");
     banner(MESSAGES.network(), false);
     if (btn) btn.disabled = false;
   } finally {
-    refreshMe();
+    adding = false;
   }
 }
 
@@ -394,17 +406,19 @@ function onSearchInput() {
     return;
   }
   if (q.length < 2) { $("results").innerHTML = ""; searchStatus(""); return; }
+  searchStatus(tr("Recherche"));
   searchTimer = setTimeout(() => search(q), 350);
 }
 
 async function search(q) {
-  searchCtl = new AbortController();
+  if (searchCtl) searchCtl.abort();
+  const ctl = searchCtl = new AbortController();
   searchStatus(tr("Recherche"));
   try {
     const src = searchSource ? "&source=" + searchSource : "";
-    const r = await fetch("/api/search?q=" + encodeURIComponent(q) + src, { credentials: "same-origin", signal: searchCtl.signal });
+    const r = await fetch("/api/search?q=" + encodeURIComponent(q) + src, { credentials: "same-origin", signal: ctl.signal });
     const data = await r.json().catch(() => ({}));
-    if (q !== $("link").value.trim()) return; // typed on meanwhile
+    if (ctl.signal.aborted || q !== $("link").value.trim()) return; // typed on, or another source, meanwhile
     if (!r.ok) { $("results").innerHTML = ""; searchStatus(errorText(data.error)); return; }
     searchStatus(data.length ? "" : tr("Aucun résultat. Essaie avec l'artiste et le titre."));
     $("results").innerHTML = data.map((t) => `<li>
@@ -484,13 +498,14 @@ async function start() {
     $("paste").classList.remove("hidden");
     $("paste").addEventListener("click", paste);
   }
-  config = (await api("/api/config")).data || {};
-  const { data } = await api("/api/me");
-  me = data;
+  listen();
+  const told = api("/api/config").catch(() => ({}));
+  me = (await api("/api/me")).data;
   renderMe();
   handleQuery();
   cleanUrl();
-  listen();
+  config = (await told).data || {};
+  renderInstall();
   setInterval(tickNext, 15000);
   setInterval(refreshMe, 60000);
 }

@@ -1,20 +1,27 @@
-"use strict";
+import { Sync, lastOnly } from "./host-sync.mjs";
 
 const $ = (id) => document.getElementById(id);
-let state = null;
+let state = null; // what is shown: the server's state with the taps not answered yet (see host-sync.mjs)
+const sync = new Sync(render);
 const SRC = { spotify: "Spotify", youtube: "YouTube", subidy: "Subsonic", navidrome: "Navidrome", subsonic: "Subsonic", bandcamp: "Bandcamp", gerbeur: "Gerbeur", m3u: "M3U" };
 const sourceOf = (uri) => SRC[uri.split(":")[0]] || uri.split(":")[0];
-let volumeTimer = null;
-let fadeTimer = null;
 // The track the laptop plays now: it plays a few seconds after the server.
 let heard;
 let heardTimer = null;
 let heardNext;
+let es = null; // the stream of states
 
 const ICON = (name) => `<svg class="ico"><use href="#i-${name}"/></svg>`;
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+/** Only when it has changed: a button redrawn under the finger loses the tap. */
+function html(el, markup) {
+  if (el.markup === markup) return;
+  el.markup = markup;
+  el.innerHTML = markup;
 }
 
 function banner(text, ok) {
@@ -29,8 +36,9 @@ async function api(path, body) {
   const opts = body === undefined ? {} : {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   };
-  const r = await fetch(path, { credentials: "same-origin", ...opts });
-  let data = {};
+  let r, data = {};
+  try { r = await fetch(path, { credentials: "same-origin", ...opts }); }
+  catch (_) { return { status: 0, data: { error: tr("Connexion perdue, réessaie.") } }; }
   try { data = await r.json(); } catch (_) { /* empty */ }
   if (r.status === 401) showLogin();
   if (r.status === 503 && data.error === "asleep") location.reload(); // the standby page
@@ -40,6 +48,7 @@ async function api(path, body) {
 function showLogin() {
   $("login").classList.remove("hidden");
   $("panel").classList.add("hidden");
+  if (es) { es.close(); es = null; }
 }
 
 // Two decks: is the next track loaded, so that "Passer" fades into it?
@@ -48,7 +57,9 @@ function renderNextReady(s) {
   el.classList.toggle("hidden", !s.decks || !s.now_playing);
   if (!s.decks || !s.now_playing) return;
   let state, text;
-  if (!n) { state = "none"; text = tr("Aucun titre suivant pour l'instant : Passer coupera"); }
+  if (s.skipping) { state = "wait"; text = n && !n.ready && !s.loading ? tr("Passage à {title} dès que le titre est chargé", { title: n.title }) : tr("Passage au titre suivant…"); }
+  else if (s.loading) { state = "wait"; text = tr("Chargement de {title}…", { title: s.now_playing.title }); }
+  else if (!n) { state = "none"; text = tr("Aucun titre suivant pour l'instant : Passer coupera"); }
   else if (n.fading) { state = "wait"; text = tr("Fondu en cours"); }
   else if (n.ready) { state = "ok"; text = tr("Suivant prêt : {title}, Passer fera un fondu", { title: n.title }); }
   else { state = "wait"; text = tr("Suivant en chargement : {title}, Passer couperait", { title: n.title }); }
@@ -62,7 +73,7 @@ let alertsShown = ALERTS_SHOWN, lastAlerts = [];
 function renderAlerts(alerts) {
   lastAlerts = alerts;
   const all = alerts.slice().reverse(), rest = all.length - alertsShown;
-  $("alerts").innerHTML = all.slice(0, alertsShown).map((a) => `<li>${esc(a)}</li>`).join("");
+  html($("alerts"), all.slice(0, alertsShown).map((a) => `<li>${esc(a)}</li>`).join(""));
   $("alerts-empty").classList.toggle("hidden", all.length > 0);
   const more = $("alerts-more");
   more.classList.toggle("hidden", rest <= 0 && alertsShown <= ALERTS_SHOWN);
@@ -80,12 +91,13 @@ function mmss(s) {
 
 // Where the heard track is, in seconds: the server's clock, minus what the laptop still holds.
 let clockOffset = 0, seeking = false;
+const serverNow = () => Date.now() / 1000 + clockOffset;
 function heardElapsed() {
   const s = state, t = s && s.now_playing;
   if (!t || !heard || heard.id !== t.id || s.now_playing_since == null) return null;
   if (s.paused_at != null) return s.paused_at - s.now_playing_since;
   const delay = s.player && s.player.connected ? s.player.delay_s : 0;
-  return Date.now() / 1000 + clockOffset - s.now_playing_since - delay;
+  return serverNow() - s.now_playing_since - delay;
 }
 
 function renderProgress() {
@@ -109,16 +121,15 @@ function minutes(s) { return `${Math.max(1, Math.ceil(s / 60))} min`; }
 
 function renderNow() {
   const t = heard;
-  $("now").innerHTML = t
+  html($("now"), t
     ? `<div class="cover" style="${t.image ? `background-image:url('${esc(t.image)}')` : ""}"></div>
        <div class="meta"><div class="title">${esc(t.title)}</div><div class="artist">${esc(t.artist)}</div>
        <div class="who">${t.guest_name ? esc(tr("Ajouté par {name}", { name: t.guest_name })) : tr("Playlist de secours")} · ${esc(SRC[t.source] || t.source)}</div></div>`
-    : `<div class="cover"></div><div class="empty">${tr("Rien ne joue")}</div>`;
+    : `<div class="cover"></div><div class="empty">${tr("Rien ne joue")}</div>`);
 }
 
 function render(s) {
   state = s;
-  if (s.server_time) clockOffset = s.server_time - Date.now() / 1000;
   $("login").classList.add("hidden");
   $("panel").classList.remove("hidden");
   $("mopidy").className = "dot" + (s.mopidy_ok ? "" : " off");
@@ -152,15 +163,13 @@ function render(s) {
     $("laptop-on").innerHTML = `${ICON("speaker")}<span>${trn(p.underruns, "Laptop connecté · tampon {buffer} s · {n} coupure", "Laptop connecté · tampon {buffer} s · {n} coupures", { buffer })}</span>`;
   }
 
-  if (s.volume != null && document.activeElement !== $("volume")) {
+  if (s.volume != null) {
     $("volume").value = s.volume;
     $("vol-val").textContent = s.volume;
   }
   $("fade-row").classList.toggle("hidden", !s.decks);
-  if (document.activeElement !== $("fade")) {
-    $("fade").value = s.settings.fade_s;
-    $("fade-val").textContent = s.settings.fade_s;
-  }
+  $("fade").value = s.settings.fade_s;
+  $("fade-val").textContent = s.settings.fade_s;
 
   $("tight-row").classList.toggle("hidden", !s.decks);
   $("tight").textContent = s.settings.tight ? tr("Désactiver") : tr("Activer");
@@ -170,19 +179,19 @@ function render(s) {
 
   const waiting = s.approvals || [];
   $("approvals-section").classList.toggle("hidden", !waiting.length);
-  $("approvals").innerHTML = waiting.map((q) => `<tr>
+  html($("approvals"), waiting.map((q) => `<tr>
       <td><span class="item"><span class="t">${esc(q.title)}</span><span class="a">${mmss((q.duration_ms || 0) / 1000)} · ${esc(q.guest_name || "")}</span></span></td>
       <td class="end"><button class="secondary sm" data-approve="${esc(q.id)}" aria-label="${esc(tr("Accepter {title}", { title: q.title }))}">${tr("Accepter")}</button>
         <button class="link" data-refuse="${esc(q.id)}" aria-label="${esc(tr("Refuser {title} et rembourser", { title: q.title }))}">${tr("Refuser")}</button></td>
-    </tr>`).join("");
+    </tr>`).join(""));
 
-  $("queue").innerHTML = s.queue.map((q) => `<tr>
+  html($("queue"), s.queue.map((q) => `<tr>
       <td><span class="item"><span class="t">${esc(q.title)}</span><span class="a">${esc(q.artist)} · ${esc(q.guest_name || "")}</span></span></td>
       <td class="end">${q.auto ? "" : `<button class="secondary icon" data-remove="${esc(q.id)}" title="${tr("Retirer et rembourser")}" aria-label="${esc(tr("Retirer {title} et rembourser", { title: q.title }))}">${ICON("x")}</button>`}</td>
-    </tr>`).join("");
+    </tr>`).join(""));
   $("queue-empty").classList.toggle("hidden", s.queue.length > 0);
 
-  $("guests").innerHTML = s.guests.map((g) => `<tr>
+  html($("guests"), s.guests.map((g) => `<tr>
       <td><span class="item"><span class="t">${esc(g.name)}${g.banned ? `<span class="tag">${tr("Bloqué")}</span>` : ""}</span>
         <span class="a">${g.seconds_to_next == null ? tr("Au maximum") : tr("+1 dans {when}", { when: minutes(g.seconds_to_next) })}</span></span></td>
       <td><span class="balance"><span class="token sm"></span>${g.balance}</span></td>
@@ -190,7 +199,7 @@ function render(s) {
         <span class="seg"><button data-grant="${esc(g.id)}" data-n="-1" aria-label="${esc(tr("Retirer un jeton à {name}", { name: g.name }))}">−1</button><button data-grant="${esc(g.id)}" data-n="1" aria-label="${esc(tr("Donner un jeton à {name}", { name: g.name }))}">+1</button></span>
         <button class="link" data-ban="${esc(g.id)}" data-banned="${!g.banned}">${g.banned ? tr("Débloquer") : tr("Bloquer")}</button>
         <button class="secondary icon" data-guest-remove="${esc(g.id)}" title="${tr("Supprimer")}" aria-label="${esc(tr("Supprimer {name}", { name: g.name }))}">${ICON("x")}</button>
-      </td></tr>`).join("") || `<tr><td class="muted small">${tr("Personne pour l'instant")}</td></tr>`;
+      </td></tr>`).join("") || `<tr><td class="muted small">${tr("Personne pour l'instant")}</td></tr>`);
 
   $("guests-clear-row").classList.toggle("hidden", !s.guests.some((g) => !g.banned));
 
@@ -201,19 +210,24 @@ function render(s) {
   }
 
   const fb = s.fallback || [];
-  $("fallback").innerHTML = fb.map((f) => `<tr>
+  html($("fallback"), fb.map((f) => `<tr>
       <td class="cov"><div class="cover sm" style="${f.image ? `background-image:url('${esc(f.image)}')` : ""}"></div></td>
       <td><span class="item"><span class="t">${esc(f.name)}</span><span class="a">${esc(sourceOf(f.uri))} · ${trn(f.count, "{n} titre", "{n} titres")}</span></span></td>
       <td class="end"><button class="secondary icon" data-fallback-remove="${esc(f.uri)}" title="${tr("Retirer")}" aria-label="${esc(tr("Retirer {title}", { title: f.name }))}">${ICON("x")}</button></td>
-    </tr>`).join("");
+    </tr>`).join(""));
   $("fallback-empty").classList.toggle("hidden", fb.length > 0);
 
   renderAlerts(s.alerts);
   renderNextReady(s);
+  if (skipped && !s.skipping) { // asked, answered later
+    const done = (t && t.id) !== skipped.id;
+    skipped = null;
+    banner(done ? tr("Titre passé") : tr("Ce titre n'a pas pu être passé, réessaie."), done);
+  }
   if (s.history !== historyVersion) { historyVersion = s.history; loadHistory(); }
   // Sources in trouble (gonic down, YouTube cookies expired): shown while it lasts.
-  $("health").innerHTML = (s.health || []).map((w) =>
-    `<p class="banner err inline"><span>${esc(w.text)}<span class="since">${esc(tr("depuis {time}", { time: new Date(w.since * 1000).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" }) }))}</span></span></p>`).join("");
+  html($("health"), (s.health || []).map((w) =>
+    `<p class="banner err inline"><span>${esc(w.text)}<span class="since">${esc(tr("depuis {time}", { time: new Date(w.since * 1000).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" }) }))}</span></span></p>`).join(""));
 
   const sel = $("theme");
   if (sel.options.length !== s.themes.length) {
@@ -275,44 +289,87 @@ for (const d of document.querySelectorAll(".fold")) {
 
 async function refresh() {
   const { status, data } = await api("/api/host/state");
-  if (status === 200) render(data);
+  if (status === 200) got(data);
 }
 
-async function act(path, body, okText) {
-  const { status, data } = await api(path, body || {});
-  if (status === 200) { if (okText) banner(okText, true); }
+let gotAt = -Infinity; // when the last state came
+function got(s) {
+  gotAt = performance.now();
+  clockOffset = s.server_time - Date.now() / 1000;
+  sync.take(s);
+}
+
+/** A command, its button marked while it works. The answer brings the page's new state. */
+async function command(path, body, change, { btn, key = path + Object.keys(body) } = {}) {
+  btn?.setAttribute("aria-busy", "true");
+  try { return await sync.ask(key, change, () => api(path + "?state=1", body)); }
+  finally { btn?.removeAttribute("aria-busy"); }
+}
+const working = (btn) => btn.getAttribute("aria-busy") === "true";
+
+/** change(state): what it does to the page, shown at once and taken back if the server refuses. */
+async function act(path, body, okText, change, opts) {
+  const { status, data } = await command(path, body, change, opts);
+  if (status === 200 && data.ok === false) banner(tr("Trop tard : c'était déjà fait, ou ce n'est plus là."), false);
+  else if (status === 200) { if (okText) banner(okText, true); }
   else if (status !== 401) banner(data.error || tr("Erreur"), false);
-  refresh();
 }
 
-$("visu").addEventListener("click", () => {
+// A finger on a button or a slider: nothing is redrawn until its tap is over.
+document.addEventListener("pointerdown", (e) => { if (e.target.closest("button, input[type=range]")) sync.hold(); });
+for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => setTimeout(() => sync.release(), 50));
+for (const end of ["click", "blur"]) addEventListener(end, () => sync.release());
+document.addEventListener("touchstart", () => {}, { passive: true }); // iPhone: shows buttons as pressed
+
+$("visu").addEventListener("click", (e) => {
   const on = !state.visualizer.on;
-  act("/api/host/visualizer", { on }, on ? tr("Visualizer affiché sur l'écran") : tr("L'écran revient à son thème"));
+  act("/api/host/visualizer", { on }, on ? tr("Visualizer affiché sur l'écran") : tr("L'écran revient à son thème"),
+    (s) => { s.visualizer.on = on; }, { btn: e.currentTarget });
 });
-$("unblock").addEventListener("click", () => act("/api/host/unblock", {}, tr("Débloqué : les codes peuvent être retapés")));
-$("visu-style").addEventListener("change", (e) => { act("/api/host/visualizer", { style: e.target.value }, tr("Style du visualizer changé")); e.target.blur(); });
-$("theme").addEventListener("change", (e) => act("/api/host/theme", { theme: e.target.value }, tr("Thème de l'écran changé")));
+$("unblock").addEventListener("click", (e) => act("/api/host/unblock", {}, tr("Débloqué : les codes peuvent être retapés"), null, { btn: e.currentTarget }));
+$("visu-style").addEventListener("change", (e) => {
+  const style = e.target.value;
+  act("/api/host/visualizer", { style }, tr("Style du visualizer changé"), (s) => { s.visualizer.style = style; });
+  e.target.blur();
+});
+$("theme").addEventListener("change", (e) => {
+  const theme = e.target.value;
+  act("/api/host/theme", { theme }, tr("Thème de l'écran changé"), (s) => { s.theme = theme; });
+  e.target.blur();
+});
 
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
-  if (b.dataset.remove) act("/api/host/remove", { item_id: b.dataset.remove }, tr("Retiré (jeton rendu)"));
-  if (b.dataset.approve) act("/api/host/approve", { item_id: b.dataset.approve, ok: true }, tr("Titre accepté"));
-  if (b.dataset.refuse) act("/api/host/approve", { item_id: b.dataset.refuse, ok: false }, tr("Titre refusé (jeton rendu)"));
-  if (b.dataset.grant) act("/api/host/grant", { guest_id: b.dataset.grant, n: Number(b.dataset.n) });
-  if (b.dataset.fallbackRemove) act("/api/host/fallback/remove", { uri: b.dataset.fallbackRemove }, tr("Playlist retirée"));
-  if (b.dataset.ban) act("/api/host/ban", { guest_id: b.dataset.ban, banned: b.dataset.banned === "true" });
+  const without = (list, id, field = "id") => (s) => { s[list] = s[list].filter((x) => x[field] !== id); };
+  const guest = (id, change) => (s) => { const g = s.guests.find((x) => x.id === id); if (g) change(g); };
+  const { remove, approve, refuse, grant, fallbackRemove, ban } = b.dataset;
+  if (remove) act("/api/host/remove", { item_id: remove }, tr("Retiré (jeton rendu)"), without("queue", remove), { key: "remove " + remove });
+  if (approve) act("/api/host/approve", { item_id: approve, ok: true }, tr("Titre accepté"), without("approvals", approve), { key: "approve " + approve });
+  if (refuse) act("/api/host/approve", { item_id: refuse, ok: false }, tr("Titre refusé (jeton rendu)"), without("approvals", refuse), { key: "approve " + refuse });
+  if (grant) {
+    const n = Number(b.dataset.n), balance = Math.max(0, state.guests.find((g) => g.id === grant).balance + n);
+    act("/api/host/grant", { guest_id: grant, n }, null, guest(grant, (g) => { g.balance = balance; }), { key: "grant " + grant });
+  }
+  if (fallbackRemove) act("/api/host/fallback/remove", { uri: fallbackRemove }, tr("Playlist retirée"), without("fallback", fallbackRemove, "uri"), { key: "fallback " + fallbackRemove });
+  if (ban) {
+    const banned = b.dataset.banned === "true";
+    act("/api/host/ban", { guest_id: ban, banned }, null, guest(ban, (g) => { g.banned = banned; }), { key: "ban " + ban });
+  }
   if (b.dataset.guestRemove) {
     const g = state.guests.find((x) => x.id === b.dataset.guestRemove);
     if (g && confirm(tr("Supprimer {name} ? Ses titres en attente seront retirés. Pour l'empêcher de revenir, bloque-le plutôt.", { name: g.name })))
-      act("/api/host/guests/remove", { guest_id: g.id }, tr("{name} supprimé", { name: g.name }));
+      act("/api/host/guests/remove", { guest_id: g.id }, tr("{name} supprimé", { name: g.name }), without("guests", g.id), { key: "guest " + g.id });
   }
 });
 
 $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const { status } = await api("/api/host/login", { pin: $("pin").value });
-  if (status === 200) { $("pin").value = ""; refresh(); listen(); loadPlaylists(); }
+  e.submitter?.setAttribute("aria-busy", "true");
+  const { status, data } = await api("/api/host/login", { pin: $("pin").value });
+  e.submitter?.removeAttribute("aria-busy");
+  if (status === 0) banner(data.error, false);
+  else if (status === 200) { $("pin").value = ""; refresh(); listen(); loadPlaylists(); }
   else banner(status === 429 ? tr("Trop d'essais, attends une minute.") : tr("Mauvais code."), false);
 });
 async function copyUrl(el) {
@@ -328,43 +385,66 @@ $("copy-party").addEventListener("click", () => copyUrl($("party-url")));
 $("copy-screen").addEventListener("click", () => copyUrl($("screen-url")));
 $("copy-radio-page").addEventListener("click", () => copyUrl($("radio-page")));
 $("copy-radio").addEventListener("click", () => copyUrl($("radio-url")));
-$("radio").addEventListener("click", () => {
+$("radio").addEventListener("click", (e) => {
   const on = !state.radio.on;
-  act("/api/host/radio", { on }, on ? tr("Radio allumée") : tr("Radio éteinte"));
+  act("/api/host/radio", { on }, on ? tr("Radio allumée") : tr("Radio éteinte"), (s) => { s.radio.on = on; }, { btn: e.currentTarget });
 });
+let skipped = null; // the track whose skip was accepted but not done yet
 $("skip").addEventListener("click", async () => {
-  const { status, data } = await api("/api/host/skip", heard ? { item_id: heard.id } : {});
-  if (status === 200) banner(data.skipped === false ? tr("Ce titre se terminait déjà : rien n'a été passé.") : tr("Titre passé"), data.skipped !== false);
-  else if (status !== 401) banner(data.error || tr("Erreur"), false);
+  const btn = $("skip");
+  if (working(btn)) return;
+  btn.setAttribute("aria-busy", "true");
+  const was = { id: state.now_playing && state.now_playing.id };
+  const { status, data } = await sync.ask("skip", (s) => { s.skipping = true; }, async () => {
+    const r = await api("/api/host/skip?state=1", heard ? { item_id: heard.id } : {});
+    if (r.status === 200 && r.data.pending) skipped = was; // said once it is done
+    return r;
+  });
+  btn.removeAttribute("aria-busy");
+  if (status === 200 && data.skipped === false) banner(tr("Ce titre se terminait déjà : rien n'a été passé."), false);
+  else if (status === 200 && !data.pending) banner(tr("Titre passé"), true);
+  else if (status !== 200 && status !== 401) banner(data.error || tr("Erreur"), false);
 });
 $("pause").addEventListener("click", async () => {
-  const pausing = state.paused_at == null;
-  const { status, data } = await api("/api/host/pause", { paused: pausing });
+  if (working($("pause"))) return;
+  const pausing = state.paused_at == null, now = serverNow(), from = state.paused_at, since = state.now_playing_since;
+  const { status, data } = await command("/api/host/pause", { paused: pausing }, (s) => {
+    s.paused_at = pausing ? now : null;
+    if (!pausing && since != null) s.now_playing_since = since + now - from;
+  }, { btn: $("pause") });
   if (status === 200 && !data.ok) banner(pausing ? tr("Rien à mettre en pause") : tr("Reprise impossible"), false);
   else if (status !== 200 && status !== 401) banner(data.error || tr("Erreur"), false);
 });
 $("seek").addEventListener("input", () => { seeking = true; renderProgress(); });
 $("seek").addEventListener("change", async (e) => {
   const t = heard;
-  seeking = false;
-  if (!t || !t.duration_ms) return;
+  if (!t || !t.duration_ms) { seeking = false; return; }
   const position_ms = Math.round((Number(e.target.value) / 1000) * t.duration_ms);
-  const { status, data } = await api("/api/host/seek", { item_id: t.id, position_ms });
-  if (status === 200 && !data.ok) banner(tr("Impossible maintenant : un fondu est en cours ou le titre a changé."), false);
-  refresh();
+  const since = (state.paused_at ?? serverNow()) - position_ms / 1000;
+  const sent = command("/api/host/seek", { item_id: t.id, position_ms }, (s) => { if (s.now_playing && s.now_playing.id === t.id) s.now_playing_since = since; });
+  seeking = false;
+  renderProgress();
+  const { status, data } = await sent;
+  if (status === 200 && !data.ok) banner(tr("Impossible maintenant : le titre charge ou change, ou un fondu est en cours."), false);
+  else if (status !== 200 && status !== 401) banner(data.error || tr("Erreur"), false);
 });
-$("closed").addEventListener("click", () => {
+$("closed").addEventListener("click", (e) => {
   const closing = !state.closed;
   if (closing && !confirm(tr("Fermer la soirée ? Les invités ne pourront plus rien ajouter."))) return;
-  act("/api/host/closed", { closed: closing }, closing ? tr("Soirée fermée") : tr("Soirée rouverte"));
+  act("/api/host/closed", { closed: closing }, closing ? tr("Soirée fermée") : tr("Soirée rouverte"),
+    (s) => { s.closed = closing; }, { btn: e.currentTarget });
 });
-$("guests-clear").addEventListener("click", () => {
+$("guests-clear").addEventListener("click", (e) => {
   if (confirm(tr("Vider la liste des invités ? Leurs titres en attente seront retirés, et chacun devra choisir un pseudo pour revenir.")))
-    act("/api/host/guests/clear", {}, tr("Liste des invités vidée"));
+    act("/api/host/guests/clear", {}, tr("Liste des invités vidée"),
+      (s) => { s.guests = s.guests.filter((g) => g.banned); }, { btn: e.currentTarget });
 });
 async function restart(what, question, okText) {
-  if (!confirm(question)) return;
+  const btn = $("restart-" + what);
+  if (working(btn) || !confirm(question)) return;
+  btn.setAttribute("aria-busy", "true");
   const { status, data } = await api("/api/host/restart", { what });
+  btn.removeAttribute("aria-busy");
   if (status === 200) banner(okText, true);
   else if (status !== 401) banner(data.error || tr("Erreur"), false);
 }
@@ -380,37 +460,48 @@ $("sleep").addEventListener("click", async () => {
   if (status === 200) banner(tr("Pauliste se met en veille"), true);
   else if (status !== 401) banner(data.error || tr("Erreur"), false);
 });
-$("volume").addEventListener("input", (e) => {
-  $("vol-val").textContent = e.target.value;
-  clearTimeout(volumeTimer);
-  volumeTimer = setTimeout(() => api("/api/host/volume", { level: Number(e.target.value) }), 150);
-});
-$("fade").addEventListener("input", (e) => {
-  $("fade-val").textContent = e.target.value;
-  clearTimeout(fadeTimer);
-  fadeTimer = setTimeout(() => act("/api/host/fade", { seconds: Number(e.target.value) }, tr("Fondu enregistré")), 150);
-});
+/** A slider: heard while it moves, one request at a time. said(answer) once the last value is there. */
+function slider(id, label, path, body, change, said) {
+  let last = null;
+  const send = lastOnly(async (value) => {
+    const r = await command(path, body(value), last.change, { key: path });
+    if (last.value !== value) return;
+    if (r.status === 200) said(r.data);
+    else if (r.status !== 401) banner(r.data.error || tr("Erreur"), false);
+  });
+  $(id).addEventListener("input", (e) => {
+    const value = Number(e.target.value);
+    $(label).textContent = value;
+    last = { value, change: (s) => change(s, value) };
+    sync.put(path, last.change); // a state arriving now must not move it back
+    send(value);
+  });
+}
+slider("volume", "vol-val", "/api/host/volume", (level) => ({ level }), (s, v) => { s.volume = v; },
+  (d) => { if (!d.ok) banner(tr("Le lecteur est occupé : le volume changera dès qu'il répond."), false); });
+slider("fade", "fade-val", "/api/host/fade", (seconds) => ({ seconds }), (s, v) => { s.settings.fade_s = v; },
+  () => banner(tr("Fondu enregistré"), true));
 $("settings").addEventListener("submit", (e) => {
   e.preventDefault();
-  act("/api/host/settings", {
-    initial: Number($("s-initial").value),
-    refill_minutes: Number($("s-refill").value),
-    cap: Number($("s-cap").value),
-  }, tr("Réglages enregistrés"));
+  const rules = { initial: Number($("s-initial").value), refill_minutes: Number($("s-refill").value), cap: Number($("s-cap").value) };
+  act("/api/host/settings", rules, tr("Réglages enregistrés"), (s) => { Object.assign(s.settings, rules); }, { btn: e.submitter });
 });
 
 $("length").addEventListener("submit", (e) => {
   e.preventDefault();
-  act("/api/host/max-minutes", { minutes: Number($("max-minutes").value) }, tr("Durée maximale enregistrée"));
+  const minutes = Number($("max-minutes").value);
+  act("/api/host/max-minutes", { minutes }, tr("Durée maximale enregistrée"), (s) => { s.settings.max_minutes = minutes; }, { btn: e.submitter });
   $("max-minutes").blur();
 });
-$("tight").addEventListener("click", () => {
+$("tight").addEventListener("click", (e) => {
   const on = !state.settings.tight;
-  act("/api/host/tight", { on }, on ? tr("Silences coupés dès le prochain fondu") : tr("Titres joués en entier"));
+  act("/api/host/tight", { on }, on ? tr("Silences coupés dès le prochain fondu") : tr("Titres joués en entier"),
+    (s) => { s.settings.tight = on; }, { btn: e.currentTarget });
 });
-$("normalize").addEventListener("click", () => {
+$("normalize").addEventListener("click", (e) => {
   const on = !state.settings.normalize;
-  act("/api/host/normalize", { on }, on ? tr("Volume égalisé dès le titre suivant") : tr("Volume d'origine dès le titre suivant"));
+  act("/api/host/normalize", { on }, on ? tr("Volume égalisé dès le titre suivant") : tr("Volume d'origine dès le titre suivant"),
+    (s) => { s.settings.normalize = on; }, { btn: e.currentTarget });
 });
 
 const FALLBACK_ERRORS = {
@@ -420,12 +511,11 @@ const FALLBACK_ERRORS = {
   unavailable: tr("Le lecteur ne répond pas, réessaie."),
 };
 
-async function addFallback(text) {
-  if (!text) return;
-  const { status, data } = await api("/api/host/fallback", { text });
+async function addFallback(text, btn) {
+  if (!text || working(btn)) return;
+  const { status, data } = await command("/api/host/fallback", { text }, null, { btn });
   if (status === 200) banner(trn(data.count, "« {name} » ajoutée ({n} titre)", "« {name} » ajoutée ({n} titres)", { name: data.name }), true);
-  else if (status !== 401) banner(FALLBACK_ERRORS[data.error] || tr("Erreur"), false);
-  refresh();
+  else if (status !== 401) banner(FALLBACK_ERRORS[data.error] || (status ? tr("Erreur") : data.error), false);
 }
 
 async function loadPlaylists() {
@@ -460,11 +550,11 @@ $("fallback-sources").addEventListener("click", (e) => {
 
 $("fallback-pick").addEventListener("submit", (e) => {
   e.preventDefault();
-  addFallback($("fallback-select").value);
+  addFallback($("fallback-select").value, e.submitter);
 });
 $("fallback-paste").addEventListener("submit", async (e) => {
   e.preventDefault();
-  await addFallback($("fallback-link").value.trim());
+  await addFallback($("fallback-link").value.trim(), e.submitter);
   $("fallback-link").value = "";
 });
 
@@ -605,15 +695,24 @@ $("p-choices").addEventListener("click", async (e) => {
   renderPublish();
 });
 
-let es = null;
+// The server sends the state at each change, and every 4 s.
+const QUIET_MS = 10000;
 function listen() {
   if (es) return;
-  es = new EventSource("/api/events");
-  es.onmessage = () => refresh();
+  es = new EventSource("/api/host/events");
+  es.onmessage = (e) => got(JSON.parse(e.data));
+}
+function catchUp(quietMs) { // the phone was asleep, or changed network: the stream may be dead without a word
+  if (!state || performance.now() - gotAt < quietMs) return;
+  refresh(); // also finds out about the PIN and the standby
+  if (es) es.close();
+  es = null;
+  if ($("login").classList.contains("hidden")) listen();
 }
 
 refresh().then(() => { if (state) { listen(); loadPlaylists(); } });
-setInterval(refresh, 4000); // also shows when the next track is ready
+setInterval(() => catchUp(QUIET_MS), 4000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) catchUp(5000); });
 setInterval(renderProgress, 500);
 
 // ---- this page on the home screen of the phone, beside the guest's ----------

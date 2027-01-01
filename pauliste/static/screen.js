@@ -237,11 +237,19 @@ function showDue() {
   if (bars && spectrum) viz.target = Array.from(bars, (v) => v / 100);
 }
 
+function showLook({ theme, visualizer }) { // what the host chose for the screen owes nothing to the sound: shown at once
+  if (!state || frozen()) return;
+  const changed = theme !== state.theme || JSON.stringify(visualizer) !== JSON.stringify(state.visualizer);
+  for (const s of [state, ...coming.states.map((c) => c.value), ...coming.heard.map((c) => c.value)]) Object.assign(s, { theme, visualizer: { ...visualizer } });
+  if (changed) render(state);
+}
+
 function listenEvents() {
   const es = new EventSource("/api/events");
   es.onmessage = (e) => {
     const s = JSON.parse(e.data);
     if (s.server_time) clockOffset = s.server_time - Date.now() / 1000;
+    showLook(s);
     coming.states.push({ at: performance.now(), value: s });
     if (!RADIO) coming.heard.push({ at: performance.now(), value: s });
     showDue();
