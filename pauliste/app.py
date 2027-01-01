@@ -161,7 +161,7 @@ async def host_events(
     try:
         while not await is_disconnected():
             changed.clear()
-            yield f"data: {json.dumps(await view(), ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps(await view(), ensure_ascii=False, separators=(',', ':'))}\n\n"
             await asyncio.sleep(gap_s)  # changes come in bursts
             try:
                 await asyncio.wait_for(changed.wait(), every_s)

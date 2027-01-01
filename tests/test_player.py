@@ -944,3 +944,12 @@ async def test_playlist_removed_during_a_slow_search_is_not_played(env):
         return await lookup(uri)
     fake.lookup = slow
     assert (await player._next_fallback()).playlist == "Q"
+
+
+async def test_volume_asked_while_mopidy_is_busy_is_set_afterwards(env):
+    party, fake, player, clock = env
+    fake.busy = True
+    assert await player.set_volume(80) is False
+    fake.busy = False
+    await player.tick()
+    assert fake.volume == 80

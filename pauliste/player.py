@@ -92,6 +92,7 @@ class Player:
         self._reserve_retry_at = 0.0
         self._turn = asyncio.Lock()  # one tick at a time
         self._lock = asyncio.Lock()  # held to change anything: tick and host actions never interleave
+        self._volume_due: int | None = None  # asked while Mopidy did not answer
         self._wake = asyncio.Event()  # something to do before the next tick is due
 
     # ---- main loop ----------------------------------------------------
@@ -123,6 +124,7 @@ class Player:
             self.party.set_mopidy_ok(False)
             return
         self.party.set_mopidy_ok(True)
+        await self._set_volume_due()
         try:
             await self._decide(state)
         except MopidyError:
@@ -586,11 +588,20 @@ class Player:
 
     async def set_volume(self, level: int) -> bool:
         """False when it will only be done later: the deck is busy."""
+        self._volume_due = level
+        await self._set_volume_due()
+        return self._volume_due is None
+
+    async def _set_volume_due(self) -> None:
+        level = self._volume_due
+        if level is None:
+            return
         try:
             await self.mopidy.set_volume(level)
         except MopidyError:
-            return False
-        return True
+            return
+        if level == self._volume_due:  # else changed meanwhile
+            self._volume_due = None
 
     async def get_volume(self) -> int:
         return await self.mopidy.get_volume()
